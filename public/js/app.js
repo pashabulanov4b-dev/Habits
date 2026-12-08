@@ -158,14 +158,14 @@ const TABS = ['day', 'cal', 'sleep'];
 // старі адреси й сповіщення (?tab=today, ?tab=plan…) ведуть на «День»
 const tabOf = (t) => (TABS.includes(t) ? t : 'day');
 
-function showTab(tab, { animate = true } = {}) {
+function showTab(tab, { animate = true, dir = 0 } = {}) {
   S.tab = tab;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   moveIndicator();
   planBar.classList.toggle('show', tab !== 'sleep');
   const old = views.querySelector('.view:not(.leave)');
   const el = document.createElement('section');
-  el.className = 'view' + (animate ? ' enter' : '');
+  el.className = 'view' + (animate ? (dir ? (dir > 0 ? ' enter-l' : ' enter-r') : ' enter') : '');
   el.dataset.view = tab;
   views.appendChild(el);
   renderView(el);
@@ -1711,6 +1711,53 @@ views.addEventListener('click', async (e) => {
   }
 });
 
+/* ===== Свайпи вбік =====
+   по смужці тижня — сусідній тиждень, по календарю — сусідній місяць, деінде — сусідня вкладка.
+   Слухачі пасивні: вертикальна прокрутка лишається за браузером. */
+let swipe = null;
+views.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) { swipe = null; return; }
+  const t = e.touches[0];
+  swipe = { x: t.clientX, y: t.clientY, at: Date.now(), axis: '', target: e.target };
+}, { passive: true });
+views.addEventListener('touchmove', (e) => {
+  if (!swipe || swipe.axis) return;
+  const t = e.touches[0];
+  const dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  if (Math.hypot(dx, dy) > 12) swipe.axis = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
+}, { passive: true });
+views.addEventListener('touchend', (e) => {
+  const s = swipe;
+  swipe = null;
+  if (!s || s.axis !== 'x') return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - s.x;
+  if (Math.abs(dx) < 50 || Date.now() - s.at > 800) return;
+  const dir = dx < 0 ? 1 : -1; // вліво — далі
+  if (s.target.closest('input, textarea, .schart')) return;
+  if (s.target.closest('.pstrip')) {
+    S.planDate = addDays(S.planDate, 7 * dir);
+    S.calOffset = monthsFromToday(S.planDate);
+    slideRerender('.pstrip', dir);
+  } else if (s.target.closest('.calcard')) {
+    S.calOffset += dir;
+    slideRerender('.calcard', dir);
+  } else {
+    const i = TABS.indexOf(S.tab) + dir;
+    if (i < 0 || i >= TABS.length) return;
+    if (TABS[i] !== 'sleep' && S.tab === 'sleep') { S.planDate = S.today; S.calOffset = 0; }
+    showTab(TABS[i], { dir });
+  }
+}, { passive: true });
+views.addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
+function slideRerender(sel, dir) {
+  rerender();
+  const box = currentView()?.querySelector(sel);
+  if (!box || reduceMotion()) return;
+  box.classList.add(dir > 0 ? 'slide-l' : 'slide-r');
+  box.addEventListener('animationend', () => box.classList.remove('slide-l', 'slide-r'), { once: true });
+}
+
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {
   M.tabBounce(b.querySelector('svg'));
   if (S.tab === b.dataset.tab) { currentView()?.scrollTo({ top: 0, behavior: 'smooth' }); return; }
@@ -1744,6 +1791,16 @@ onSyncStatus((s) => {
 async function start() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
+    // Нова версія застосунку встановилась — перезапускаємось одразу, а не при наступному відкритті.
+    // Якщо відкрите вікно (щось редагується) — після того, як застосунок згорнуть.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      const reload = () => { if (!reloading) { reloading = true; location.reload(); } };
+      if (!document.querySelector('#sheet-root .sheet-wrap')) reload();
+      else document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') reload(); });
+    });
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data && (e.data.type === 'open-today' || e.data.type === 'open-tab')) {
         const tab = tabOf(e.data.tab);
