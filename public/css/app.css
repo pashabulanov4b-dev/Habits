@@ -1224,3 +1224,18 @@ small.warn:empty { display: none; }
   .tab.on:hover { color: #0B0C10; background: none; }
   .swd:hover { border-color: rgba(255,255,255,.3); }
 }
+
+/* ---------- Гортання ---------- */
+/* вертикальну прокрутку робить браузер, горизонтальні свайпи — застосунок */
+.view { touch-action: pan-y; }
+/* сторінка завжди трохи вища за екран — iPhone її прокручує й пружинить, навіть якщо справ мало */
+.view::before { content: ""; position: absolute; top: 0; left: 0; width: 1px; height: calc(100% + 1px); pointer-events: none; }
+.view.enter-l { animation: viewFromR .42s var(--ease) both; }
+.view.enter-r { animation: viewFromL .42s var(--ease) both; }
+@keyframes viewFromR { from { opacity: 0; transform: translateX(36px); } to { opacity: 1; transform: none; } }
+@keyframes viewFromL { from { opacity: 0; transform: translateX(-36px); } to { opacity: 1; transform: none; } }
+.slide-l { animation: slideFromR .38s var(--ease) both; }
+.slide-r { animation: slideFromL .38s var(--ease) both; }
+@keyframes slideFromR { from { opacity: .2; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes slideFromL { from { opacity: .2; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .view.enter-l, .view.enter-r, .slide-l, .slide-r { animation: none; } }
