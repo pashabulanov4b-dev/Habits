@@ -1,6 +1,6 @@
 // Service worker: застосунок відкривається без інтернету + приймає push-сповіщення.
 // Після зміни списку файлів збільш VERSION.
-const VERSION = 'v27';
+const VERSION = 'v28';
 const CACHE = 'habits-' + VERSION;
 const SHELL = [
   '/',
@@ -64,14 +64,14 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data && event.data.text() }; }
-  const title = data.title || 'Звички';
+  const title = data.title || 'Календар';
   event.waitUntil(self.registration.showNotification(title, {
-    body: data.body || 'Не забудь відмітити звички на сьогодні.',
+    body: data.body || 'Подивись план на сьогодні.',
     icon: '/icons/icon-192.png',
     badge: '/icons/badge-96.png',
     tag: data.tag || 'daily-reminder',
     renotify: true,
-    data: { url: data.url || '/?tab=today' }
+    data: { url: data.url || '/?tab=day' }
   }));
 });
 
@@ -82,7 +82,7 @@ self.addEventListener('notificationclick', (event) => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of all) {
       if ('focus' in c) {
-        const tab = new URL(target, self.location.origin).searchParams.get('tab') || 'today';
+        const tab = new URL(target, self.location.origin).searchParams.get('tab') || 'day';
         c.postMessage({ type: 'open-tab', tab });
         return c.focus();
       }

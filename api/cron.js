@@ -48,7 +48,7 @@ export default async function handler(req, res) {
       const sleepSent = { ...(cfg.sleepSent || {}) };
       if (scfg && !scfg.deleted) {
         dueSleep(scfg, days, local, sleepSent, now).forEach((n) => {
-          msgs.push({ title: n.title, body: n.body, tag: 'sleep-' + n.key, url: '/?tab=today' });
+          msgs.push({ title: n.title, body: n.body, tag: 'sleep-' + n.key, url: '/?tab=sleep' });
           sleepSent[n.key] = now;
         });
       }

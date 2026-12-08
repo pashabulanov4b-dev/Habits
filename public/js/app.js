@@ -1,6 +1,6 @@
 import { db, requestPersistence } from './db.js';
 import { initSync, scheduleSync, syncNow, onSyncStatus, getUserId, adoptUserId } from './sync.js';
-import { isIOS, isStandalone, getNotifySettings, setDaily, updateTime, ensureTaskPush } from './notify.js';
+import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from './notify.js';
 import { openIntro, maybeShowIntro } from './intro.js';
 import * as M from './motion.js';
 import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES } from './sleepcore.js';
@@ -27,26 +27,16 @@ const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)')
 const S = {
   habits: [],
   marks: new Map(),
-  tab: 'today',
+  tab: 'day',      // day | cal | sleep
   today: todayKey(),
-  selDate: todayKey(),
-  monthOffset: 0,
-  period: 'week',
-  progMode: 'week', // прогрес: week | month | table
   sync: { state: 'idle', pending: 0, lastSync: null },
   installPrompt: null,
   // планувальник
   tasks: [],
   rules: [],          // правила повторення
   taskIds: new Set(), // усі id завдань (і видалених) — щоб не створити видалену копію вдруге
-  planMode: 'day',     // day | ahead | cal
   planDate: todayKey(),
   calOffset: 0,
-  // щоденник
-  journal: [],
-  jFilter: 'all',   // all | me | habit | task
-  jSearch: false,
-  jQuery: '',
   // режим сну
   sleepCfg: null,
   sleepDays: {},
@@ -54,13 +44,12 @@ const S = {
 };
 
 async function loadState() {
-  const [habits, marks, tasks, journal, sleep] = await Promise.all([db.getAll('habits'), db.getAll('marks'), db.getAll('tasks'), db.getAll('journal'), db.getAll('sleep')]);
+  const [habits, marks, tasks, sleep] = await Promise.all([db.getAll('habits'), db.getAll('marks'), db.getAll('tasks'), db.getAll('sleep')]);
   S.habits = habits.filter((h) => !h.deleted).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
   S.marks = new Map(marks.map((m) => [m.k, { value: m.value, amount: m.amount ?? null, note: m.note || '', jAt: m.jAt || 0 }]));
   S.taskIds = new Set(tasks.map((t) => t.id));
   S.rules = tasks.filter((t) => !t.deleted && isRule(t));
   S.tasks = tasks.filter((t) => !t.deleted && !isRule(t));
-  S.journal = journal.filter((j) => !j.deleted);
   S.sleepCfg = sleep.find((r) => r.id === 's-cfg' && !r.deleted) || null;
   S.sleepDays = Object.fromEntries(sleep.filter((r) => r.kind === 'day' && !r.deleted).map((r) => [r.date, r]));
   S.ideas = sleep.filter((r) => r.kind === 'idea' && !r.deleted).sort((a, b) => b.createdAt - a.createdAt);
@@ -76,14 +65,11 @@ const val = (hid, date) => {
   if (isCount(h) && m.amount != null) return valueForAmount(h, m.amount);
   return m.value || 0;
 };
-const amt = (hid, date) => { const m = markOf(hid, date); return m && m.amount != null ? m.amount : null; };
-const activeOn = (date) => S.habits.filter((h) => h.start <= date);
 
 /* ===== Звички з кількістю (напр. 19 з 20 сторінок) ===== */
 const isCount = (h) => h && h.kind === 'count' && h.target > 0;
 const minOf = (h) => Math.min(h.minAmount > 0 ? h.minAmount : h.target, h.target);
 const fmtNum = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10).replace('.', ','));
-const parseNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) && n >= 0 ? Math.round(n * 10) / 10 : null; };
 // Скільки зроблено → стан відмітки: ціль = повністю, від мінімуму = мінімум, менше — не зараховано
 function valueForAmount(h, a) {
   if (a == null || a <= 0) return 0;
@@ -96,86 +82,12 @@ function valueForAmount(h, a) {
  * повністю = 100%, мінімум = 50%, а між мінімумом і ціллю — пропорційно.
  * 20 сторінок, мінімум 1: 1 стор. = 50%, 10 стор. ≈ 74%, 19 стор. ≈ 97%, 20 = 100%.
  */
-function scoreOf(h, date) {
-  const m = markOf(h.id, date);
-  if (!m) return 0;
-  if (isCount(h) && m.amount != null) {
-    const a = m.amount, t = h.target, mn = minOf(h);
-    if (a >= t) return 1;
-    if (a < mn) return 0;
-    return t === mn ? 1 : 0.5 + 0.5 * (a - mn) / (t - mn);
-  }
-  return m.value === 2 ? 1 : m.value === 1 ? 0.5 : 0;
-}
 
 /* ===== Частота: щодня або N разів на тиждень ===== */
 // perWeek 1…6 = тижнева звичка; 7 (або нічого) = щодня
 const perWeek = (h) => (h && h.perWeek >= 1 && h.perWeek <= 6 ? h.perWeek : 7);
-const isDaily = (h) => perWeek(h) === 7;
 const weekStart = (date) => addDays(date, -((parseKey(date).getDay() + 6) % 7)); // понеділок
-const dailyOn = (date) => activeOn(date).filter(isDaily);
-// Скільки разів зроблено за тиждень, що починається з ws (рахуються лише дні до сьогодні)
-function weekDone(h, ws) {
-  let n = 0;
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(ws, i);
-    if (d > S.today) break;
-    if (d >= h.start && val(h.id, d) > 0) n++;
-  }
-  return n;
-}
-// Скільки треба за цей тиждень. Якщо звичку створено посеред тижня — менше, щоб ціль була досяжна.
-function weekNeed(h, ws) {
-  const from = h.start > ws ? h.start : ws;
-  const avail = Math.max(0, 7 - Math.round((parseKey(from) - parseKey(ws)) / 864e5));
-  return Math.min(perWeek(h), avail);
-}
-const weekMet = (h, ws) => { const need = weekNeed(h, ws); return need > 0 && weekDone(h, ws) >= need; };
 
-// Щоденний відсоток рахується тільки з щоденних звичок:
-// тижнева звичка не «псує» день, коли ти за планом відпочиваєш.
-function dayScore(date) {
-  const hs = dailyOn(date);
-  if (!hs.length) return null;
-  let s = 0;
-  hs.forEach((h) => { s += scoreOf(h, date); });
-  return s / hs.length;
-}
-function dayCounted(date) {
-  const hs = dailyOn(date);
-  return hs.length > 0 && hs.every((h) => val(h.id, date) > 0);
-}
-// Ланцюжок: для щоденних — у днях, для тижневих — у тижнях, коли ціль тижня виконана
-function streakOf(h) {
-  if (!isDaily(h)) {
-    let ws = weekStart(S.today);
-    let n = weekMet(h, ws) ? 1 : 0;
-    ws = addDays(ws, -7);
-    const first = weekStart(h.start);
-    while (ws >= first && weekMet(h, ws)) { n++; ws = addDays(ws, -7); }
-    return n;
-  }
-  let d = S.today;
-  if (!val(h.id, d)) d = addDays(d, -1);
-  let n = 0;
-  while (d >= h.start && val(h.id, d) > 0) { n++; d = addDays(d, -1); }
-  return n;
-}
-function longestOf(h) {
-  let best = 0, run = 0;
-  if (!isDaily(h)) {
-    for (let ws = weekStart(h.start); ws <= S.today; ws = addDays(ws, 7)) {
-      if (weekMet(h, ws)) { run++; if (run > best) best = run; }
-      else if (ws !== weekStart(S.today)) run = 0; // поточний тиждень ще не закінчився
-    }
-    return best;
-  }
-  for (let d = h.start; d <= S.today; d = addDays(d, 1)) {
-    if (val(h.id, d) > 0) { run++; if (run > best) best = run; } else run = 0;
-  }
-  return best;
-}
-const streakLabel = (h) => (isDaily(h) ? String(streakOf(h)) : streakOf(h) + ' тиж.');
 const nextVal = (v) => (v === 0 ? 2 : 0); // тап: відмічено ↔ ні (мінімум лишився тільки у звичок з кількістю)
 
 /* ================= Запис змін (спершу на телефон) ================= */
@@ -242,14 +154,15 @@ const I = {
 
 /* ================= Навігація ================= */
 const views = document.getElementById('views');
-const TABS = ['today', 'plan', 'journal', 'progress'];
+const TABS = ['day', 'cal', 'sleep'];
+// старі адреси й сповіщення (?tab=today, ?tab=plan…) ведуть на «День»
+const tabOf = (t) => (TABS.includes(t) ? t : 'day');
 
 function showTab(tab, { animate = true } = {}) {
   S.tab = tab;
-  const nav = navTab();
-  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === nav));
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   moveIndicator();
-  planBar.classList.toggle('show', tab === 'plan');
+  planBar.classList.toggle('show', tab !== 'sleep');
   const old = views.querySelector('.view:not(.leave)');
   const el = document.createElement('section');
   el.className = 'view' + (animate ? ' enter' : '');
@@ -261,10 +174,9 @@ function showTab(tab, { animate = true } = {}) {
     setTimeout(() => old.remove(), 230);
   }
 }
-const navTab = () => (S.tab === 'sleep' ? 'today' : S.tab); // «Режим сну» — частина розділу «Звички»
 function moveIndicator() {
   const ind = document.querySelector('.tab-indicator');
-  const tab = document.querySelector(`.tab[data-tab="${navTab()}"]`);
+  const tab = document.querySelector(`.tab[data-tab="${S.tab}"]`);
   if (!ind || !tab) return;
   ind.style.width = tab.offsetWidth + 'px';
   ind.style.height = tab.offsetHeight + 'px';
@@ -273,11 +185,10 @@ function moveIndicator() {
 function currentView() { return views.querySelector('.view:not(.leave)'); }
 function renderView(el = currentView()) {
   if (!el) return;
-  if (el.dataset.view === 'today') renderToday(el);
-  if (el.dataset.view === 'plan') renderPlan(el);
-  if (el.dataset.view === 'journal') renderJournal(el);
+  if (el.dataset.view === 'day') renderPlanDay(el);
+  if (el.dataset.view === 'cal') renderPlanCal(el);
   if (el.dataset.view === 'sleep') renderSleep(el);
-  if (el.dataset.view === 'progress') renderProgress(el);
+  updatePlanBar();
 }
 // Тихе оновлення: без каскадної анімації появи (після відмітки, синхронізації)
 function rerender() {
@@ -290,33 +201,6 @@ function rerender() {
   el.scrollTop = top;
 }
 
-// Гортання тижнів на «Звичках»: смужка днів прокручується пальцем зі «снепом» по тижнях.
-// Коли сторінка зупинилась — вибираємо той самий день тижня (але не пізніше сьогодні).
-function setupWeekPager(el) {
-  const pager = el.querySelector('[data-week]');
-  if (!pager) return;
-  const idx = Number(pager.dataset.idx);
-  pager.scrollLeft = idx * pager.clientWidth;
-  let t = null;
-  const settle = () => {
-    const page = Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth));
-    if (page === idx || !pager.isConnected) return;
-    const mon = pager.children[page].dataset.mon;
-    const wd = (parseKey(S.selDate).getDay() + 6) % 7;
-    let next = addDays(mon, wd);
-    if (next > S.today) next = S.today;
-    S.selDate = next;
-    rerender();
-    const pg = currentView()?.querySelector('[data-week]');
-    const shown = pg && pg.children[Number(pg.dataset.idx)];
-    if (shown) M.fillMinis(shown.querySelectorAll('.mini i'));
-  };
-  pager.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(settle, 140); }, { passive: true });
-}
-function weekNav(dir) {
-  const pager = currentView()?.querySelector('[data-week]');
-  if (pager) pager.scrollBy({ left: dir * pager.clientWidth, behavior: reduceMotion() ? 'auto' : 'smooth' });
-}
 
 /* ================= Спільні частини: шапка й перемикач ================= */
 // Одна шапка для всіх екранів: дрібний підпис, великий заголовок зліва, кнопки справа
@@ -326,387 +210,24 @@ function headHTML({ eyebrow, title, actions = '', back = '', dot = true }) {
     ${actions ? `<div class="head-actions">${actions}</div>` : ''}
   </div>`;
 }
-// Один перемикач для всього застосунку
-function segHTML(items, current, act, label) {
-  return `<div class="useg" role="tablist" aria-label="${esc(label)}">${items.map(([k, l]) =>
-    `<button role="tab" data-act="${act}" data-v="${k}" class="${k === current ? 'on' : ''}" aria-selected="${k === current}">${l}</button>`).join('')}</div>`;
-}
 
 /* ================= Екран «Сьогодні» ================= */
-const RING_C = 2 * Math.PI * 52;
-const TEMPLATES = [
-  { name: 'Читання', kind: 'count', target: 20, minAmount: 1, unit: 'стор.' },
-  { name: 'Спорт', kind: 'count', target: 30, minAmount: 5, unit: 'хв', perWeek: 3 },
-  { name: 'Вода', kind: 'count', target: 8, minAmount: 4, unit: 'склянок' },
-  { name: 'Сон до 23:00', kind: 'check', full: 'лягти до 23:00', min: 'лягти до 00:00' },
-  { name: 'Медитація', kind: 'count', target: 10, minAmount: 2, unit: 'хв' },
-  { name: 'Іноземна мова', kind: 'count', target: 30, minAmount: 5, unit: 'хв' }
-];
 
 function syncDotClass() { return 'sync-dot ' + (S.sync.state === 'syncing' ? 'syncing' : S.sync.state === 'offline' ? 'offline' : S.sync.state === 'error' ? 'error' : ''); }
 
-function todaySummary() {
-  const date = S.selDate;
-  const hs = dailyOn(date);
-  const weekly = activeOn(date).filter((h) => !isDaily(h));
-  const ws = weekStart(date);
-  const weeklyMet = weekly.filter((h) => weekMet(h, ws)).length;
-  const counted = hs.filter((h) => val(h.id, date) > 0).length;
-  const full = hs.filter((h) => val(h.id, date) === 2).length;
-  let frac = dayScore(date) ?? 0;
-  const left = hs.length - counted;
-  let head = `${counted} з ${hs.length} ${plural(hs.length, 'звички', 'звичок', 'звичок')}`;
-  let sub = left ? `Ще ${left} — і день зараховано` : '';
-  if (hs.length && full === hs.length) { head = 'Ідеальний день'; sub = 'Усе виконано. Так тримати'; }
-  else if (hs.length && counted === hs.length) { head = 'День зараховано'; sub = 'Ланцюжок цілий'; }
-  if (!hs.length && weekly.length) {
-    // лише тижневі звички: кільце показує прогрес тижня
-    frac = weekly.reduce((s, h) => s + Math.min(1, weekDone(h, ws) / (weekNeed(h, ws) || 1)), 0) / weekly.length;
-    head = `Тиждень: ${weeklyMet} з ${weekly.length}`;
-    sub = 'Тижневі звички — у будь-які дні';
-  }
-  return { frac, head, sub, counted, total: hs.length, any: hs.length + weekly.length };
-}
 
-// Підпис тижневої звички: «Цей тиждень: 1 / 3»
-function weekLine(h, date = S.selDate) {
-  if (isDaily(h)) return '';
-  const ws = weekStart(date);
-  const done = weekDone(h, ws), need = weekNeed(h, ws);
-  return done >= need ? `<span class="wk ok">Тиждень ✓ ${done}/${need}</span>` : `<span class="wk">Тиждень ${done}/${need}</span>`;
-}
 
-const noteOf = (hid, date) => (markOf(hid, date) || {}).note || '';
-function habitSub(h, v, date = S.selDate) {
-  const n = noteOf(h.id, date);
-  if (n) return `<span class="hn">${INOTE}${esc(n)}</span>`;
-  if (h.sleep) { const s = sleepSub(h, v, date); if (s) return s; }
-  if (!isCount(h) && !isDaily(h)) {
-    const ws = weekStart(date), done = weekDone(h, ws), need = weekNeed(h, ws);
-    return done >= need ? `<em>${done} з ${need}</em> цього тижня ✓` : `${done} з ${need} цього тижня`;
-  }
-  if (isCount(h)) {
-    const a = amt(h.id, date);
-    const u = h.unit ? ' ' + esc(h.unit) : '';
-    if (a != null && a > 0) {
-      const left = h.target - a;
-      return `<em>${fmtNum(a)}</em> / ${fmtNum(h.target)}${u}`;
-    }
-    return `0 / ${fmtNum(h.target)}${u}`;
-  }
-  return '';
-}
 
-// Кружок справа: галочка / МІН / число (19) для часткового виконання
-function checkInner(h, v, date = S.selDate) {
-  const a = isCount(h) ? amt(h.id, date) : null;
-  const label = a != null && a > 0 && v !== 2 ? fmtNum(a) : 'МІН';
-  return `${I.check}<span class="min">${label}</span>`;
-}
-function rowClass(h, v, date = S.selDate) {
-  const a = isCount(h) ? amt(h.id, date) : null;
-  const rest = !isDaily(h) && v === 0 && weekMet(h, weekStart(date)); // тижнева ціль уже є — сьогодні можна відпочити
-  return `habit glass v${v}${isCount(h) ? ' count' : ''}${v === 0 && a > 0 ? ' part' : ''}${rest ? ' rest' : ''}`;
-}
-function barWidth(h, date = S.selDate) {
-  const a = amt(h.id, date) || 0;
-  return Math.min(100, Math.round(a / h.target * 100));
-}
 
-function renderToday(el) {
-  const date = S.selDate;
-  const isToday = date === S.today;
-  const yest = addDays(S.today, -1);
-  const title = isToday ? 'Сьогодні' : date === yest ? 'Вчора' : cap(new Intl.DateTimeFormat('uk', { weekday: 'long' }).format(parseKey(date)));
-  const t = parseKey(S.today);
-  // тиждень вибраного дня — можна гортати назад і відмічати звички заднім числом
-  const monday = weekStart(date);
-  const curMonday = weekStart(S.today);
-  const wkLabel = monday === curMonday ? 'Цей тиждень' : monday === addDays(curMonday, -7) ? 'Минулий тиждень'
-    : `${parseKey(monday).getDate()} – ${fmtShortDM.format(parseKey(addDays(monday, 6)))}`;
-  const canPrev = monday > weekStart(earliestStart());
-  // смужка днів — гортається пальцем: кожна сторінка = тиждень (до півроку назад)
-  const oldest = weekStart(earliestStart()), limit = addDays(curMonday, -7 * 25);
-  let firstMon = oldest > limit ? oldest : limit;
-  if (monday < firstMon) firstMon = monday;
-  const mondays = [];
-  for (let m = firstMon; m <= curMonday; m = addDays(m, 7)) mondays.push(m);
-  const pageIdx = mondays.indexOf(monday);
-  const week = mondays.map((mon) => {
-    const days = [];
-    for (let i = 0; i < 7; i++) {
-      const d = addDays(mon, i);
-      const sc = d <= S.today ? dayScore(d) : 0;
-      days.push(`<button class="day${d === date ? ' sel' : ''}${d > S.today ? ' future' : ''}" data-act="day" data-date="${d}" aria-label="${esc(fmtLong.format(parseKey(d)))}">
-        <span class="wd">${WD_SHORT[parseKey(d).getDay()]}</span><span class="dn">${parseKey(d).getDate()}</span>
-        <span class="mini"><i style="width:${Math.round((sc || 0) * 100)}%"></i></span></button>`);
-    }
-    return `<div class="wkpage" data-mon="${mon}">${days.join('')}</div>`;
-  });
-  const sum = todaySummary();
-  const hs = activeOn(date);
 
-  const install = installBannerHTML();
-  const list = hs.length
-    ? `<div class="habits stagger">${hs.map((h, i) => {
-        const v = val(h.id, date);
-        return `<button class="${rowClass(h, v)}" data-act="habit" data-id="${h.id}" style="--i:${i}" aria-label="${esc(h.name)}">
-          <span class="meta"><span class="name">${esc(h.name)}</span><span class="sub">${habitSub(h, v)}</span></span>
-          ${h.askNote ? `<span class="hnote${noteOf(h.id, date) ? ' has' : ''}" role="button" tabindex="0" data-act="habit-note" data-id="${h.id}" aria-label="Нотатка за день">${INOTE}</span>` : ''}
-          <span class="streak">${I.flame}<span>${streakOf(h)}</span></span>
-          <span class="check">${checkInner(h, v)}</span>
-          ${isCount(h) ? `<span class="hbar"><i style="width:${barWidth(h)}%"></i></span>` : ''}</button>`;
-      }).join('')}</div>
-`
-    : S.habits.length
-      ? `<div class="empty glass"><p>Цього дня звичок ще не було.</p></div>`
-      : `<div class="empty glass">
-          <h2>Почнімо з однієї звички</h2>
-          <p>Додай першу звичку або візьми одну з готових.</p>
-          <div class="chips">${TEMPLATES.map((tp, i) => `<button class="chip glass press" data-act="template" data-i="${i}">${esc(tp.name)}</button>`).join('')}</div>
-          <button class="btn primary press" data-act="add">${I.plus.replace('<svg', '<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"')}Своя звичка</button>
-        </div>`;
-
-  el.innerHTML = `
-    ${headHTML({ eyebrow: cap(fmtLong.format(parseKey(date))), title,
-      actions: `<button class="icon-btn glass press" data-act="settings" aria-label="Налаштування">${I.gear}</button><button class="icon-btn lime press" data-act="add" aria-label="Додати звичку">${I.plus}</button>` })}
-    ${install}
-    <div class="cols">
-    <div class="col sticky">
-    <div class="wknav">
-      <button class="icon-btn small press" data-act="week-nav" data-d="-1" aria-label="Попередній тиждень" ${canPrev ? '' : 'disabled'}>${I.left}</button>
-      <span>${esc(wkLabel)}</span>
-      <button class="icon-btn small press" data-act="week-nav" data-d="1" aria-label="Наступний тиждень" ${monday >= curMonday ? 'disabled' : ''}>${I.right}</button>
-    </div>
-    <div class="wkpager" data-week data-idx="${pageIdx}">${week.join('')}</div>
-    <div class="progress-card glass${sum.total && sum.counted === sum.total ? ' done' : ''}" data-progress>
-      <div class="ring"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="52"/><circle class="bar" cx="60" cy="60" r="52" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C}" data-ring/></svg>
-        <div class="val"><div><b data-pct>0%</b></div></div></div>
-      <div class="txt"><b data-headline>${sum.any ? sum.head : 'Ще немає звичок'}</b><span data-sub>${sum.any ? sum.sub : 'Додай першу — і відмічай щодня'}</span></div>
-    </div>
-    ${sleepCardHTML()}
-    </div>
-    <div class="col">${list}</div>
-    </div>`;
-
-  setupWeekPager(el);
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    const ring = el.querySelector('[data-ring]');
-    if (ring) ring.style.strokeDashoffset = RING_C * (1 - sum.frac);
-    countTo(el.querySelector('[data-pct]'), Math.round(sum.frac * 100), '%');
-  }));
-}
-
-function updateTodayDynamic(row) {
-  const el = currentView();
-  if (!el || el.dataset.view !== 'today') return;
-  const sum = todaySummary();
-  const ring = el.querySelector('[data-ring]');
-  if (ring) ring.style.strokeDashoffset = RING_C * (1 - sum.frac);
-  countTo(el.querySelector('[data-pct]'), Math.round(sum.frac * 100), '%');
-  el.querySelector('[data-headline]').textContent = sum.head;
-  el.querySelector('[data-sub]').textContent = sum.sub;
-  const card = el.querySelector('[data-progress]');
-  card.classList.toggle('done', sum.total > 0 && sum.counted === sum.total);
-  const mini = el.querySelector(`.day[data-date="${S.selDate}"] .mini i`);
-  if (mini) mini.style.width = Math.round(sum.frac * 100) + '%';
-  if (row) {
-    const h = S.habits.find((x) => x.id === row.dataset.id);
-    const v = val(h.id, S.selDate);
-    row.className = rowClass(h, v);
-    row.querySelector('.sub').innerHTML = habitSub(h, v);
-    row.querySelector('.hnote')?.classList.toggle('has', !!noteOf(h.id, S.selDate));
-    row.querySelector('.streak span').textContent = streakLabel(h);
-    const nm = row.querySelector('.name');
-    nm.innerHTML = esc(h.name) + weekLine(h);
-    row.querySelector('.check').innerHTML = checkInner(h, v);
-    const bar = row.querySelector('.hbar i');
-    if (bar) bar.style.width = barWidth(h) + '%';
-  }
-  return sum;
-}
 
 function countTo(el, to, suffix = '') { M.countTo(el, to, suffix); }
 
 /* ================= Екран «Таблиця» ================= */
-function monthInfo() {
-  const t = parseKey(S.today);
-  const first = new Date(t.getFullYear(), t.getMonth() + S.monthOffset, 1);
-  const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const keys = [];
-  for (let i = 1; i <= days; i++) keys.push(keyOf(new Date(first.getFullYear(), first.getMonth(), i)));
-  return { first, keys, start: keys[0], end: keys[keys.length - 1] };
-}
-function earliestStart() { return S.habits.reduce((m, h) => (h.start < m ? h.start : m), S.today); }
 
-function tableStats(mi) {
-  let counted = 0, eligible = 0, sum = 0;
-  mi.keys.forEach((d) => {
-    if (d > S.today) return;
-    const sc = dayScore(d);
-    if (sc === null) return;
-    eligible++; sum += sc;
-    if (dayCounted(d)) counted++;
-  });
-  return { counted, eligible, avg: eligible ? Math.round(sum / eligible * 100) : 0 };
-}
-function tableKpis(mi) {
-  const t = tableStats(mi);
-  return `<div class="glass"><b>${t.avg}%</b><small>середній день</small></div>
-    <div class="glass"><b>${t.counted} ${plural(t.counted, 'день', 'дні', 'днів')}</b><small>усе виконано</small></div>`;
-}
-function rowScore(h, mi) {
-  let any = 0, el = 0;
-  mi.keys.forEach((d) => { if (d <= S.today && d >= h.start) { el++; if (val(h.id, d) > 0) any++; } });
-  return `${any}/${el} днів`;
-}
-
-function renderTable(el) {
-  const mi = monthInfo();
-  const hs = S.habits.filter((h) => h.start <= mi.end);
-  const prevDisabled = mi.start <= earliestStart();
-  const head = mi.keys.map((d) => {
-    const dt = parseKey(d);
-    return `<div class="h${d === S.today ? ' today' : ''}${d > S.today ? ' future' : ''}"><small>${WD_SHORT[dt.getDay()]}</small><b>${dt.getDate()}</b></div>`;
-  }).join('');
-  const rows = hs.map((h) => `<div class="grow">${mi.keys.map((d) => {
-    let cls = 'cell';
-    if (d > S.today) cls += ' future';
-    else if (d < h.start) cls += ' na';
-    else cls += ' v' + val(h.id, d) + (noteOf(h.id, d) ? ' nt' : '');
-    if (d === S.today) cls += ' today';
-    return `<button class="${cls}" data-act="cell" data-id="${h.id}" data-date="${d}" aria-label="${esc(h.name)}, ${parseKey(d).getDate()}"></button>`;
-  }).join('')}</div>`).join('');
-  const bars = mi.keys.map((d, i) => {
-    const raw = d <= S.today ? dayScore(d) : null;
-    const sc = raw || 0;
-    return `<div class="bw${d === S.today ? ' today' : ''}" data-bar="${d}"><i style="--i:${i};height:${Math.max(3, Math.round(sc * 28))}px;${raw === null ? 'background:rgba(255,255,255,.1)' : ''}"></i></div>`;
-  }).join('');
-
-  el.innerHTML = `
-    ${headHTML({ eyebrow: `Середній день — ${tableStats(mi).avg}%`, title: 'Прогрес' })}
-    ${progSeg()}
-    <div class="mnav">
-      <button class="icon-btn small press" data-act="month" data-d="-1" aria-label="Попередній місяць" ${prevDisabled ? 'disabled' : ''}>${I.left}</button>
-      <b>${esc(cap(fmtMonth.format(mi.first).replace(' р.', '')))}</b>
-      <button class="icon-btn small press" data-act="month" data-d="1" aria-label="Наступний місяць" ${S.monthOffset >= 0 ? 'disabled' : ''}>${I.right}</button>
-    </div>
-    ${hs.length ? `
-    <div class="grid-card glass">
-      <div class="grid-names">
-        <div style="height:34px"></div>
-        ${hs.map((h) => `<div class="nm"><b>${esc(h.name)}</b></div>`).join('')}
-        <div class="grid-labels">День</div>
-      </div>
-      <div class="grid-scroll" data-gscroll>
-        <div class="grid-cols">
-          <div class="grow ghead">${head}</div>
-          ${rows}
-          <div class="grow gbars">${bars}</div>
-        </div>
-      </div>
-    </div>
-    <div class="pg-kp" data-kpis>${tableKpis(mi)}</div>`
-    : `<div class="empty glass"><p>Цього місяця звичок ще не було.</p></div>`}`;
-
-  const sc = el.querySelector('[data-gscroll]');
-  if (sc && S.monthOffset === 0) {
-    const idx = mi.keys.indexOf(S.today);
-    sc.scrollLeft = Math.max(0, idx * 30 - sc.clientWidth / 2);
-  }
-}
 
 /* ================= Екран «Прогрес» = статистика + таблиця ================= */
-const progSeg = () => segHTML([['week', 'Тиждень'], ['month', 'Місяць'], ['table', 'Таблиця']], S.progMode, 'prog', 'Прогрес');
-function renderProgress(el) {
-  if (S.progMode === 'table') renderTable(el);
-  else { S.period = S.progMode; renderStats(el); }
-}
-function periodDays(period, endKey) {
-  const n = period === 'week' ? 7 : parseKey(endKey).getDate();
-  const out = [];
-  for (let i = n - 1; i >= 0; i--) out.push(addDays(endKey, -i));
-  return out;
-}
-function avgScore(days) {
-  let s = 0, n = 0;
-  days.forEach((d) => { const v = dayScore(d); if (v !== null) { s += v; n++; } });
-  return n ? s / n : null;
-}
 
-function renderStats(el) {
-  const days = periodDays(S.period, S.today);
-  const prevEnd = S.period === 'week' ? addDays(days[0], -1) : addDays(keyOf(new Date(parseKey(S.today).getFullYear(), parseKey(S.today).getMonth(), 1)), -1);
-  const prevDays = S.period === 'week' ? periodDays('week', prevEnd) : periodDays('month', prevEnd);
-  const cur = avgScore(days);
-  const prev = avgScore(prevDays);
-  let delta = S.period === 'week' ? 'перший тиждень' : 'перший місяць';
-  if (cur !== null && prev !== null) {
-    const d = Math.round((cur - prev) * 100);
-    const what = S.period === 'week' ? 'минулого тижня' : 'минулого місяця';
-    delta = d === 0 ? `як і ${what}` : `${d > 0 ? '+' : '−'}${Math.abs(d)}% до ${what}`;
-  }
-  // рекорд ланцюжка: серед щоденних звичок у днях; якщо щоденних нема — серед тижневих у тижнях
-  let best = { n: 0, name: '', weeks: false };
-  const pool = S.habits.some(isDaily) ? S.habits.filter(isDaily) : S.habits;
-  pool.forEach((h) => { const n = longestOf(h); if (n > best.n) best = { n, name: h.name, weeks: !isDaily(h) }; });
-  const scored = days.filter((d) => d <= S.today && dayScore(d) !== null);
-  const fullDays = scored.filter((d) => dayCounted(d)).length;
-  const bars = days.map((d, i) => {
-    const sc = d <= S.today ? dayScore(d) || 0 : 0;
-    const label = S.period === 'week' ? WD_SHORT[parseKey(d).getDay()] : (i % 5 === 0 || d === S.today ? String(parseKey(d).getDate()) : '');
-    return `<div class="pg-col${d === S.today ? ' today' : ''}"><div class="pg-tr"><i style="--i:${i};height:${Math.max(4, Math.round(sc * 100))}%"></i></div><small>${label || '&nbsp;'}</small></div>`;
-  }).join('');
-
-  const last7 = periodDays('week', S.today);
-  const habits = S.habits.map((h) => {
-    let any = 0, eligible = 0;
-    days.forEach((d) => { if (d >= h.start) { eligible++; if (val(h.id, d) > 0) any++; } });
-    // для тижневих звичок очікується perWeek разів на кожні 7 днів
-    const expected = isDaily(h) ? eligible : Math.max(1, Math.round(perWeek(h) * eligible / 7));
-    const pct = eligible ? Math.min(100, Math.round(any / expected * 100)) : 0;
-    const dots = last7.map((d) => `<i class="${d < h.start ? 'na' : val(h.id, d) > 0 ? 'y' : ''}"></i>`).join('');
-    const tag = isDaily(h) ? '' : `<small class="fq">${perWeek(h)}×/тиж</small>`;
-    return `<div class="hrow"><span class="n">${esc(h.name)}${tag}</span><span class="dots">${dots}</span><span class="p">${pct}%</span></div>`;
-  }).join('');
-
-  const range = S.period === 'week'
-    ? `${parseKey(days[0]).getDate()} – ${fmtDayMonth.format(parseKey(S.today))}`
-    : cap(fmtMonth.format(parseKey(S.today)).replace(' р.', ''));
-
-  el.innerHTML = `
-    ${headHTML({ eyebrow: range, title: 'Прогрес' })}
-    ${progSeg()}
-    <div class="cols">
-    <div class="col stagger">
-      <div class="pg-big glass" style="--i:0">
-        <div class="pg-n"><b data-total>0%</b><span>виконано · ${esc(delta)}</span></div>
-        <div class="pg-bars${S.period === 'month' ? ' month' : ''}">${bars}</div>
-      </div>
-      <div class="pg-kp" style="--i:1">
-        <div class="glass"><b>${best.n} ${best.weeks ? plural(best.n, 'тиждень', 'тижні', 'тижнів') : plural(best.n, 'день', 'дні', 'днів')}</b><small>${best.n ? 'найдовший ланцюжок · ' + esc(best.name) : 'найдовший ланцюжок'}</small></div>
-        <div class="glass"><b>${fullDays} з ${scored.length}</b><small>днів повністю зараховано</small></div>
-      </div>
-    </div>
-    <div class="col stagger">
-      ${S.habits.length ? `<div class="hlist glass" style="--i:2"><div class="top">Звички<span>останні 7 днів</span></div>${habits}</div>` : ''}
-    </div>
-    </div>`;
-
-  M.growBars(el.querySelectorAll('.pg-tr i'));
-  requestAnimationFrame(() => {
-    countTo(el.querySelector('[data-total]'), Math.round((cur || 0) * 100), '%');
-  });
-}
-function placeKnob(el) {
-  const seg = el.querySelector('.seg');
-  if (!seg) return;
-  const on = seg.querySelector('button.on');
-  const knob = seg.querySelector('.knob');
-  knob.style.width = on.offsetWidth + 'px';
-  knob.style.transform = `translateX(${on.offsetLeft - 4}px)`;
-  knob.style.left = '4px';
-}
 function plural(n, one, few, many) {
   const a = Math.abs(n) % 100, b = a % 10;
   if (a > 10 && a < 20) return many;
@@ -740,10 +261,6 @@ function openSheet(html, onMount) {
   M.cascade(wrap.querySelectorAll('.sheet > :not(.grabber):not([hidden])'), { y: 14, step: 22, start: 70 });
   return wrap;
 }
-sheetRoot.addEventListener('click', (e) => {
-  const sw = e.target.closest('[data-journal]');
-  if (sw) sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'));
-});
 function closeSheet(instant = false) {
   const w = sheetRoot.querySelector('.sheet-wrap');
   if (!w) return;
@@ -752,220 +269,9 @@ function closeSheet(instant = false) {
   setTimeout(() => w.remove(), 280);
 }
 
-function openHabitSheet(h = null) {
-  const v = h || { name: '', full: '', min: '', kind: 'check', target: '', minAmount: '', unit: '' };
-  let kind = isCount(v) || (!h && v.kind === 'count') ? 'count' : 'check';
-  openSheet(`
-    <h2>${h ? 'Редагувати звичку' : 'Нова звичка'}</h2>
-    <input id="f-name" class="big-input" maxlength="40" placeholder="Назва, напр. Спорт" value="${esc(v.name)}" autocomplete="off" aria-label="Назва">
-    <div class="useg" role="tablist" data-kind-seg>
-      <button type="button" role="tab" data-kind="check">Так / ні</button>
-      <button type="button" role="tab" data-kind="count">Кількість</button>
-    </div>
-    <div data-kind-count>
-      <div class="field-row">
-        <div class="field"><label for="f-target">Ціль</label><input id="f-target" inputmode="decimal" placeholder="20" value="${esc(v.target ?? '')}" autocomplete="off"></div>
-        <div class="field"><label for="f-minamt">Мінімум</label><input id="f-minamt" inputmode="decimal" placeholder="1" value="${esc(v.minAmount ?? '')}" autocomplete="off"></div>
-      </div>
-      <div class="field"><label for="f-unit">Одиниця</label><input id="f-unit" maxlength="16" placeholder="стор., хв, склянок, км…" value="${esc(v.unit || '')}" autocomplete="off">
-        <small>Мінімум — настільки мало, щоб це можна було зробити за будь-якого настрою.</small></div>
-    </div>
-    <div data-kind-check>
-      <input id="f-full" class="big-input small" maxlength="40" placeholder="Мета (необовʼязково)" value="${esc(isCount(v) ? '' : v.full)}" autocomplete="off" aria-label="Мета">
-    </div>
-    <div class="gh">Як часто</div>
-    <div class="set-group">
-      <div class="set-row"><div class="l"><b>Щодня</b></div><button type="button" class="switch" role="switch" data-daily aria-label="Щодня"></button></div>
-      <div class="set-row" data-pw-row><div class="l"><b>Разів на тиждень</b><span>у будь-які дні</span></div>
-        <div class="stepper"><button type="button" data-pw-d="-1" aria-label="Менше">−</button><b data-pw-v></b><button type="button" data-pw-d="1" aria-label="Більше">+</button></div></div>
-    </div>
-    <div class="set-group">
-      <button type="button" class="set-row link" data-open-note><div class="l"><b>Нотатка до звички</b></div><span class="v">${v.note ? '' : 'Додати'}</span>${I.right}</button>
-      <div class="sbody" data-note-body ${v.note ? '' : 'hidden'}><textarea id="f-note" class="note-input" rows="2" maxlength="300" placeholder="Навіщо мені це, як роблю, що допомагає…">${esc(v.note || '')}</textarea></div>
-      <div class="set-row"><div class="l"><b>Спитати «Як пройшло?»</b></div>
-        <button type="button" class="switch" role="switch" aria-checked="${!!v.askNote}" aria-label="Питати нотатку при відмітці" data-asknote></button></div>
-    </div>
-    ${h ? recentNotesHTML(h) : ''}
-    <button class="btn primary block press" data-save>${h ? 'Зберегти' : 'Додати'}</button>
-    ${h ? '<button class="btn danger block press" data-del>Видалити звичку</button>' : ''}
-  `, (sheet) => {
-    const name = sheet.querySelector('#f-name');
-    const ask = sheet.querySelector('[data-asknote]');
-    ask.addEventListener('click', () => ask.setAttribute('aria-checked', ask.getAttribute('aria-checked') !== 'true'));
-    sheet.querySelectorAll('[data-note-day]').forEach((b) => b.addEventListener('click', () => openNoteSheet(h, b.dataset.noteDay)));
-    const seg = sheet.querySelector('[data-kind-seg]');
-    const applyKind = () => {
-      seg.querySelectorAll('button').forEach((b) => { const on = b.dataset.kind === kind; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-      sheet.querySelector('[data-kind-count]').hidden = kind !== 'count';
-      sheet.querySelector('[data-kind-check]').hidden = kind !== 'check';
-    };
-    sheet.querySelector('[data-open-note]').addEventListener('click', (e) => {
-      const b = sheet.querySelector('[data-note-body]'); b.hidden = !b.hidden;
-      if (!b.hidden) { e.currentTarget.querySelector('.v').textContent = ''; sheet.querySelector('#f-note').focus(); }
-    });
-    seg.addEventListener('click', (e) => { const b = e.target.closest('[data-kind]'); if (b) { kind = b.dataset.kind; applyKind(); } });
-    requestAnimationFrame(applyKind);
-    let pw = h ? perWeek(h) : 7;
-    let weekly = pw < 7 ? pw : 3;
-    const daily = sheet.querySelector('[data-daily]');
-    const applyFreq = () => {
-      daily.setAttribute('aria-checked', String(pw === 7));
-      sheet.querySelector('[data-pw-row]').classList.toggle('off', pw === 7);
-      sheet.querySelector('[data-pw-v]').textContent = weekly;
-    };
-    daily.addEventListener('click', () => { pw = pw === 7 ? weekly : 7; applyFreq(); });
-    sheet.querySelectorAll('[data-pw-d]').forEach((b) => b.addEventListener('click', () => {
-      weekly = Math.min(6, Math.max(1, weekly + Number(b.dataset.pwD))); pw = weekly; applyFreq();
-    }));
-    applyFreq();
-    if (!h) setTimeout(() => name.focus(), 350);
-    const bad = (el) => { el.focus(); el.style.borderColor = '#FF8A80'; };
-    sheet.querySelector('[data-save]').addEventListener('click', async () => {
-      const n = name.value.trim();
-      if (!n) return bad(name);
-      const data = { id: h?.id, name: n, kind, perWeek: pw,
-        note: sheet.querySelector('#f-note').value.trim(), askNote: ask.getAttribute('aria-checked') === 'true' };
-      if (kind === 'count') {
-        const tEl = sheet.querySelector('#f-target'), mEl = sheet.querySelector('#f-minamt');
-        const target = parseNum(tEl.value);
-        if (!target) return bad(tEl);
-        let minAmount = parseNum(mEl.value);
-        if (minAmount == null || minAmount <= 0) minAmount = Math.max(1, Math.round(target * 0.1));
-        if (minAmount > target) return bad(mEl);
-        Object.assign(data, { target, minAmount, unit: sheet.querySelector('#f-unit').value.trim() });
-      } else {
-        Object.assign(data, { full: sheet.querySelector('#f-full').value.trim(), min: '' });
-      }
-      await saveHabit(data);
-      closeSheet();
-      toast(h ? 'Збережено' : 'Звичку додано');
-      rerenderAnimated();
-    });
-    const del = sheet.querySelector('[data-del]');
-    if (del) {
-      let armed = false;
-      del.addEventListener('click', async () => {
-        if (!armed) { armed = true; del.textContent = 'Точно видалити? Тапни ще раз'; return; }
-        await deleteHabit(h.id);
-        closeSheet();
-        toast('Звичку видалено');
-        rerenderAnimated();
-      });
-    }
-  });
-}
 /* ===== Вікно «Скільки зроблено?» ===== */
-function openAmountSheet(h, date, onDone) {
-  const start = amt(h.id, date) ?? (val(h.id, date) === 2 ? h.target : val(h.id, date) === 1 ? minOf(h) : 0);
-  let a = start;
-  const u = h.unit ? ' ' + esc(h.unit) : '';
-  const isToday = date === S.today;
-  const dayLabel = isToday ? 'сьогодні' : fmtLong.format(parseKey(date));
-  const step = h.target <= 10 ? 1 : h.target <= 60 ? 1 : 5;
-  const minPos = Math.round(minOf(h) / h.target * 100);
-  openSheet(`
-    <h2>${esc(h.name)}</h2>
-    <div class="amount-sub">Скільки зроблено ${esc(dayLabel)}?</div>
-    <div class="amount-box">
-      <button type="button" class="round-btn glass press" data-dec aria-label="Менше">−</button>
-      <div class="amount-mid">
-        <input class="amount-input" data-amount inputmode="decimal" value="${fmtNum(a)}" aria-label="Кількість" autocomplete="off">
-        <div class="amount-of">з ${fmtNum(h.target)}${u}</div>
-      </div>
-      <button type="button" class="round-btn glass press" data-inc aria-label="Більше">+</button>
-    </div>
-    <div class="amount-track"><i data-fill></i><span class="min-mark" style="left:${minPos}%"></span></div>
-    <div class="amount-status" data-status></div>
-    <div class="quick">
-      <button type="button" class="chip glass press" data-set="${minOf(h)}">Мінімум · ${fmtNum(minOf(h))}</button>
-      <button type="button" class="chip glass press" data-set="${h.target}">Ціль · ${fmtNum(h.target)}</button>
-      <button type="button" class="chip glass press" data-add="${step * 5}">+${step * 5}</button>
-    </div>
-    ${h.askNote ? `<div class="field"><label for="n-text">${INOTE}Як пройшло?</label>
-      <textarea id="n-text" class="note-input" rows="3" maxlength="500" placeholder="${esc(notePlaceholder(h))}">${esc(noteOf(h.id, date))}</textarea></div>
-      ${journalSwitchHTML(journalOnFor((markOf(h.id, date) || {}).jAt), date)}` : ''}
-    <button class="btn primary block press" data-ok>Зберегти</button>
-    <button class="btn block press" data-clear style="color:var(--muted)">Скинути</button>
-  `, (sheet) => {
-    const input = sheet.querySelector('[data-amount]');
-    const noteEl = sheet.querySelector('#n-text');
-    const paint = (fromInput = false) => {
-      if (!fromInput) input.value = fmtNum(a);
-      const v = valueForAmount(h, a);
-      sheet.querySelector('[data-fill]').style.width = Math.min(100, a / h.target * 100) + '%';
-      sheet.querySelector('[data-fill]').className = 'v' + v;
-      const pct = Math.round(scoreOfAmount(h, a) * 100);
-      sheet.querySelector('[data-status]').innerHTML = v === 2 ? `<b class="ok">Ціль виконано</b> · 100% дня для звички`
-        : v === 1 ? `<b class="ok">${a > minOf(h) ? 'Зараховано' : 'Мінімум зараховано'}</b> · ${pct}% · до цілі ще ${fmtNum(h.target - a)}`
-        : a > 0 ? `Ще ${fmtNum(minOf(h) - a)} до мінімуму` : 'Ще не відмічено';
-    };
-    const set = (n) => { a = Math.max(0, Math.round(n * 10) / 10); paint(); };
-    sheet.querySelector('[data-dec]').addEventListener('click', () => set(a - step));
-    sheet.querySelector('[data-inc]').addEventListener('click', () => set(a + step));
-    sheet.querySelectorAll('[data-set]').forEach((b) => b.addEventListener('click', () => set(Number(b.dataset.set))));
-    sheet.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => set(a + Number(b.dataset.add))));
-    input.addEventListener('focus', () => input.select());
-    input.addEventListener('input', () => { const n = parseNum(input.value); a = n ?? 0; paint(true); });
-    const save = async (value) => {
-      const jOn = journalSwitchOn(sheet);
-      await setMark(h.id, date, valueForAmount(h, value), value > 0 ? value : null, noteEl ? noteEl.value.trim() : undefined,
-        noteEl ? journalStamp(jOn, (markOf(h.id, date) || {}).jAt) : undefined);
-      closeSheet();
-      if (onDone) onDone();
-    };
-    sheet.querySelector('[data-ok]').addEventListener('click', () => save(a));
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(a); });
-    sheet.querySelector('[data-clear]').addEventListener('click', () => save(0));
-    paint();
-  });
-}
 /* ===== Нотатка дня до звички ===== */
-const notePlaceholder = () => 'Що вдалось, що завадило, як почуваєшся…';
-function openNoteSheet(h, date, { afterMark = false } = {}) {
-  const v = val(h.id, date);
-  const label = v === 2 ? 'Виконано' : v === 1 ? 'Мінімум' : 'Не відмічено';
-  openSheet(`
-    <h2>${esc(h.name)}</h2>
-    <div class="amount-sub">${esc(date === S.today ? 'Сьогодні' : fmtLong.format(parseKey(date)))} · <b class="${v ? 'ok' : ''}">${label}</b></div>
-    ${h.note ? `<div class="habit-note-box">${INOTE}<span>${esc(h.note)}</span></div>` : ''}
-    <label for="n-text" class="sr-only">Нотатка за день</label>
-    <textarea id="n-text" class="note-input big" rows="5" maxlength="500" placeholder="${afterMark ? 'Як пройшло? ' : ''}${esc(notePlaceholder(h))}">${esc(noteOf(h.id, date))}</textarea>
-    ${journalSwitchHTML(journalOnFor((markOf(h.id, date) || {}).jAt), date)}
-    <div class="row-actions">
-      <button class="btn block glass press" data-skip>${afterMark ? 'Пропустити' : 'Скасувати'}</button>
-      <button class="btn primary block press" data-ok>Зберегти</button>
-    </div>
-  `, (sheet) => {
-    const ta = sheet.querySelector('#n-text');
-    setTimeout(() => ta.focus(), 350);
-    sheet.querySelector('[data-skip]').addEventListener('click', () => closeSheet());
-    sheet.querySelector('[data-ok]').addEventListener('click', async () => {
-      const jOn = journalSwitchOn(sheet);
-      await setMark(h.id, date, val(h.id, date), undefined, ta.value.trim(), journalStamp(jOn, (markOf(h.id, date) || {}).jAt));
-      closeSheet();
-      toast(noteToast(ta.value.trim(), jOn));
-      const row = currentView()?.querySelector(`.habit[data-id="${h.id}"]`);
-      if (row) updateTodayDynamic(row); else rerender();
-    });
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sheet.querySelector('[data-ok]').click(); });
-  });
-}
-function recentNotesHTML(h) {
-  const list = [...S.marks.entries()]
-    .filter(([k, m]) => k.startsWith(h.id + '|') && m.note)
-    .map(([k, m]) => ({ date: k.split('|')[1], note: m.note, value: m.value }))
-    .sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8);
-  if (!list.length) return '';
-  return `<div class="field"><label>Останні нотатки</label><div class="notes-list">${list.map((n) =>
-    `<button type="button" class="note-item glass" data-note-day="${n.date}"><small>${esc(fmtWdShortDate.format(parseKey(n.date)))}</small><span>${esc(n.note)}</span></button>`).join('')}</div></div>`;
-}
 
-function scoreOfAmount(h, a) {
-  const t = h.target, mn = minOf(h);
-  if (a >= t) return 1;
-  if (a < mn || a <= 0) return 0;
-  return t === mn ? 1 : 0.5 + 0.5 * (a - mn) / (t - mn);
-}
 
 function rerenderAnimated() {
   const el = currentView();
@@ -1081,9 +387,9 @@ async function runTaskImport(text, defDate) {
   if (!res.added) { toast(res.skipped ? 'Ці завдання вже є' : 'Не знайшов завдань'); return res; }
   toast(`Додано завдань: ${res.added}` + (res.skipped ? ` · вже були: ${res.skipped}` : ''));
   if (res.remind) ensureTaskPush().catch(() => {});
-  if (res.first) { S.planMode = 'day'; S.planDate = res.first; }
+  if (res.first) S.planDate = res.first;
   closeSheet();
-  setTimeout(() => { showTab('plan'); rerenderAnimated(); }, 250);
+  setTimeout(() => { showTab('day'); rerenderAnimated(); }, 250);
   return res;
 }
 function openTaskImportSheet() {
@@ -1114,17 +420,14 @@ function openTaskImportSheet() {
 }
 
 async function openSettings() {
-  const ns = await getNotifySettings();
   const lastBackup = await db.getMeta('lastBackup', null);
   const uid = await getUserId();
   const needInstall = isIOS() && !isStandalone();
   openSheet(`
     <h2>Налаштування</h2>
-    <div class="gh">Нагадування</div>
+    ${needInstall ? '<div class="amount-sub">Щоб приходили нагадування про справи й сон, встанови застосунок на початковий екран.</div>' : ''}
+    <div class="gh">Сон</div>
     <div class="set-group">
-      <div class="set-row"><div class="l"><b>Про звички</b><span>${needInstall ? 'Спершу встанови застосунок на початковий екран' : 'Якщо до цього часу не все відмічено'}</span></div>
-        <button class="switch" role="switch" aria-checked="${ns.enabled && ns.daily}" aria-label="Нагадування про звички" data-notify></button></div>
-      <div class="set-row"><div class="l"><b>Час</b></div><input type="time" value="${esc(ns.time)}" data-time aria-label="Час нагадування"></div>
       <button class="set-row link" data-sleep-entry><div class="l"><b>Режим сну</b><span>${S.sleepCfg && S.sleepCfg.active ? 'Програма йде · тиждень ' + ((stageOn(S.sleepCfg, S.today) || { week: -1 }).week + 1) : '4 тижні, щоб засинати й вставати раніше'}</span></div>${I.right}</button>
     </div>
     <div class="gh">Дані</div>
@@ -1148,18 +451,6 @@ async function openSettings() {
     </div>
     <button class="btn block press glass" data-close>Готово</button>
   `, (sheet) => {
-    const sw = sheet.querySelector('[data-notify]');
-    const time = sheet.querySelector('[data-time]');
-    sw.addEventListener('click', async () => {
-      const on = sw.getAttribute('aria-checked') === 'true';
-      try {
-        if (on) { await setDaily(false, time.value || '20:00'); sw.setAttribute('aria-checked', 'false'); toast('Нагадування про звички вимкнено'); }
-        else { await setDaily(true, time.value || '20:00'); sw.setAttribute('aria-checked', 'true'); toast('Нагадаю о ' + (time.value || '20:00')); }
-      } catch (e) { toast(e.message || 'Не вдалося'); }
-    });
-    time.addEventListener('change', async () => {
-      try { const s = await updateTime(time.value); if (s.enabled && s.daily) toast('Нагадаю о ' + time.value); } catch (e) { toast(e.message); }
-    });
     sheet.querySelector('[data-sleep-entry]').addEventListener('click', () => {
       if (S.sleepCfg && S.sleepCfg.active) { closeSheet(); showTab('sleep'); } else openSleepSetup();
     });
@@ -1200,6 +491,15 @@ async function openSettings() {
       } catch (e) { toast(e.message || 'Не вдалося'); }
     });
   });
+}
+
+// Щоденне нагадування «про звички» більше не потрібне: вимикаємо його один раз,
+// а підписку на сповіщення залишаємо — через неї приходять нагадування про справи й сон.
+async function turnOffHabitReminder() {
+  try {
+    const ns = await getNotifySettings();
+    if (ns.enabled && ns.daily) await setDaily(false, ns.time);
+  } catch (e) { /* без мережі — спробуємо наступного разу */ }
 }
 
 /* ================= Тости та конфеті ================= */
@@ -1358,9 +658,10 @@ async function patchTask(id, patch) {
   return t;
 }
 
-function planHead(eyebrow, title) {
-  return headHTML({ eyebrow: cap(eyebrow), title }) + segHTML([['day', 'День'], ['ahead', 'Наперед'], ['cal', 'Календар']], S.planMode, 'plan-mode', 'Вигляд плану');
+function planHead(eyebrow, title, actions = '') {
+  return headHTML({ eyebrow: cap(eyebrow), title, actions });
 }
+const settingsBtn = () => `<button class="icon-btn glass press" data-act="settings" aria-label="Налаштування">${I.gear}</button>`;
 
 // нотатка під назвою: після виконання — «як пройшло», інакше — опис завдання
 function noteLine(t, compact) {
@@ -1368,11 +669,11 @@ function noteLine(t, compact) {
   if (!txt) return '';
   return `<span class="tn${t.done && t.doneNote ? ' res' : ''}${compact ? ' compact' : ''}">${INOTE}${esc(txt)}</span>`;
 }
-function taskRow(t, i, { carried = false, compact = false } = {}) {
+function taskRow(t, i, { carried = false, compact = false, line = false } = {}) {
   const meta = carried && t.date !== addDays(S.today, -1) ? 'з ' + fmtShortDM.format(parseKey(t.date)) : '';
   const now = isNow(t);
   const rem = remindAtOf(t);
-  const sub = meta || (now ? 'Зараз · до ' + t.endTime : '');
+  const sub = meta || (now ? 'Зараз · до ' + t.endTime : line && rem && !t.done ? 'Нагадаю о ' + rem : '');
   return `<div class="task${compact ? ' compact' : ' glass'}${t.important ? ' imp' : ''}${t.done ? ' done' : ''}${carried ? ' late' : ''}${now ? ' now' : ''}" data-task="${t.id}" style="--i:${i}">
     <button class="tcheck" data-act="task-toggle" data-id="${t.id}" aria-label="${t.done ? 'Зняти позначку' : 'Виконано'}: ${esc(t.title)}">${I.check}</button>
     <button class="tbody" data-act="task-edit" data-id="${t.id}" aria-label="Змінити: ${esc(t.title)}">
@@ -1380,20 +681,13 @@ function taskRow(t, i, { carried = false, compact = false } = {}) {
       ${noteLine(t, compact)}
     </button>
     ${t.askNote ? `<button class="tnote${t.doneNote ? ' has' : ''}" data-act="task-note" data-id="${t.id}" aria-label="Нотатка: ${esc(t.title)}">${INOTE}</button>` : ''}
-    ${t.time || rem ? `<span class="ttime${t.endTime && !now ? ' range' : ''}">${rem && !t.done ? IBELL : ''}${now ? t.time : timeRange(t) || rem}</span>` : ''}
+    ${!line && (t.time || rem) ? `<span class="ttime${t.endTime && !now ? ' range' : ''}">${rem && !t.done ? IBELL : ''}${now ? t.time : timeRange(t) || rem}</span>` : ''}
   </div>`;
-}
-
-function renderPlan(el) {
-  if (S.planMode === 'ahead') renderPlanAhead(el);
-  else if (S.planMode === 'cal') renderPlanCal(el);
-  else renderPlanDay(el);
-  updatePlanBar();
 }
 
 function renderPlanDay(el) {
   const date = S.planDate;
-  const start = date >= S.today && date <= addDays(S.today, 6) ? S.today : date;
+  const start = weekStart(date); // тиждень обраного дня: пн–нд
   const strip = [];
   for (let i = 0; i < 7; i++) {
     const d = addDays(start, i);
@@ -1410,17 +704,23 @@ function renderPlanDay(el) {
   let i = 0;
   const section = (title, items, opts = {}) => (items.length
     ? `<div class="tsec">${title ? `<div class="tsec-h">${title}</div>` : ''}${items.map((t) => taskRow(t, i++, opts)).join('')}</div>` : '');
+  // справи з часом — шкала: час ліворуч, лінія з точками, картка справа
+  const timeline = (items) => (items.length
+    ? `<div class="tsec tline">${items.map((t, k) => `<div class="tl-row${t.done ? ' done' : ''}${isNow(t) ? ' now' : ''}${t.important ? ' imp' : ''}${k === items.length - 1 ? ' last' : ''}" style="--i:${i}">
+        <span class="tl-time">${t.time}${t.endTime ? `<small>${t.endTime}</small>` : ''}</span><span class="tl-dot" aria-hidden="true"></span>${taskRow(t, i++, { line: true })}</div>`).join('')}</div>` : '');
 
   const lateLabel = carried.every((t) => t.date === addDays(S.today, -1)) ? 'З учора' : 'Не зроблено раніше';
   el.innerHTML = `
-    ${planHead(fmtLong.format(parseKey(date)), relDay(date))}
+    ${planHead(fmtLong.format(parseKey(date)), relDay(date), settingsBtn())}
+    ${installBannerHTML()}
     <div class="cols">
     <div class="col">
     <div class="pstrip">${strip.join('')}</div>
     ${total ? `<div class="pprog"><span>${done} з ${total} зроблено</span><div class="pbar"><i style="width:${Math.round(done / total * 100)}%"></i></div></div>` : ''}
     <div class="stagger tlist">
       ${section(lateLabel, carried, { carried: true })}
-      ${section(carried.length ? relDay(date) : '', timed.concat(any))}
+      ${timeline(timed)}
+      ${section(timed.length ? (date === S.today ? 'Будь-коли сьогодні' : 'Будь-коли') : carried.length ? relDay(date) : '', any)}
     </div>
     ${total ? '' : `<div class="empty glass">${ISUN}<h2>${date < S.today ? 'Нічого не було' : 'Вільний день'}</h2><p>${date < S.today ? 'На цей день справ не планувалось.' : 'На цей день ще нічого не заплановано. Додай завдання знизу.'}</p></div>`}
     </div>
@@ -1428,7 +728,8 @@ function renderPlanDay(el) {
     </div>`;
 }
 
-function renderPlanAhead(el) {
+// «Наперед»: найближчі справи списком по днях (під календарем)
+function aheadHTML() {
   const carried = carriedTasks();
   // повторювані показуємо лише на тиждень уперед, щоб щоденні не заполонили список
   const weekEnd = addDays(S.today, 6);
@@ -1444,11 +745,8 @@ function renderPlanAhead(el) {
       ${items.map((t) => taskRow(t, i++, { carried: t.date < S.today, compact: true })).join('')}
     </div>`;
   }).join('');
-  const last = dates.length ? dates[Math.min(dates.length, 40) - 1] : null;
-  el.innerHTML = `
-    ${planHead(last && last !== S.today ? `${fmtShortDM.format(parseKey(S.today))} – ${fmtShortDM.format(parseKey(last))}` : 'Найближчі справи', 'Наперед')}
-    ${groups ? `<div class="stagger tgroups">${groups}</div>`
-      : `<div class="empty glass">${ISUN}<h2>Наперед порожньо</h2><p>Додай завдання на будь-який день — вони з'являться тут списком по днях.</p></div>`}`;
+  return groups ? `<div class="stagger tgroups">${groups}</div>`
+    : '<div class="calfree">Наперед поки нічого не заплановано</div>';
 }
 
 function calCardHTML(sel = null) {
@@ -1480,7 +778,6 @@ function calCardHTML(sel = null) {
     </div>`;
 }
 const monthsFromToday = (d) => { const p = parseKey(d), n = parseKey(S.today); return (p.getFullYear() - n.getFullYear()) * 12 + p.getMonth() - n.getMonth(); };
-const legendHTML = () => '<div class="legend"><span><i class="l-open"></i>Заплановано</span><span><i class="l-late"></i>Не виконано</span><span><i class="l-done"></i>Усе зроблено</span><span><i class="l-imp"></i>Важливе</span></div>';
 function nextCardHTML() {
   const upcoming = S.tasks.filter((t) => !t.done && t.date >= S.today).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : byTime(a, b)))[0];
   return upcoming ? `<button class="nextcard glass press" data-act="plan-open" data-date="${upcoming.date}">
@@ -1496,12 +793,14 @@ function renderPlanCal(el) {
   const list = tasksOn(sel).sort(byTime);
   const busy = new Set(S.tasks.filter((t) => t.date.startsWith(keyOf(first).slice(0, 7))).map((t) => t.date)).size;
   el.innerHTML = `
-    ${planHead(busy ? `${busy} ${plural(busy, 'день', 'дні', 'днів')} зі справами` : 'Справ поки немає', cap(new Intl.DateTimeFormat('uk', { month: 'long' }).format(first)))}
+    ${planHead(busy ? `${busy} ${plural(busy, 'день', 'дні', 'днів')} зі справами` : 'Справ поки немає', 'Календар', settingsBtn())}
     <div class="cols">
       <div class="col">${calCardHTML(sel)}</div>
       <div class="col sticky">
         <div class="tsec-h">${esc(cap(fmtLong.format(parseKey(sel))))}</div>
         <div class="stagger tlist">${list.length ? list.map((t, i) => taskRow(t, i)).join('') : `<div class="calfree">${sel < S.today ? 'Справ не було' : 'Вільний день'}</div>`}</div>
+        <div class="tsec-h">Наперед</div>
+        ${aheadHTML()}
       </div>
     </div>`;
 }
@@ -1511,9 +810,9 @@ const planBar = document.createElement('button');
 planBar.className = 'planbar';
 planBar.innerHTML = '<span data-l>Додати завдання…</span><i>' + I.plus + '</i>';
 document.getElementById('app').appendChild(planBar);
-planBar.addEventListener('click', () => openTaskSheet(null, S.planMode === 'day' ? S.planDate : S.today));
+planBar.addEventListener('click', () => openTaskSheet(null, S.tab !== 'sleep' && S.planDate >= S.today ? S.planDate : S.today));
 function updatePlanBar() {
-  const d = S.planMode === 'day' ? S.planDate : null;
+  const d = S.tab !== 'sleep' ? S.planDate : null;
   planBar.querySelector('[data-l]').textContent = d && d >= S.today ? `Додати ${onDay(d)}…` : 'Додати завдання…';
 }
 
@@ -1795,7 +1094,7 @@ async function toggleTask(id, btn) {
   setTimeout(() => {
     rerender();
     if (askNow) setTimeout(() => openTaskNoteSheet(t, { afterMark: true }), 150);
-    if (!wasAllDone && todayAllDone() && S.planMode !== 'cal') {
+    if (!wasAllDone && todayAllDone() && S.tab === 'day') {
       confetti(currentView()?.querySelector('.pprog') || null);
       toast('Усі справи на сьогодні зроблено');
     }
@@ -1809,7 +1108,6 @@ function openTaskNoteSheet(t, { afterMark = false } = {}) {
     ${t.note ? `<div class="habit-note-box">${INOTE}<span>${esc(t.note)}</span></div>` : ''}
     <label for="n-text" class="sr-only">Як пройшло</label>
     <textarea id="n-text" class="note-input big" rows="5" maxlength="500" placeholder="${afterMark ? 'Як пройшло? ' : ''}Результат, домовленості, що далі…">${esc(t.doneNote || '')}</textarea>
-    ${journalSwitchHTML(journalOnFor(t.jAt), t.date)}
     <div class="row-actions">
       <button class="btn block glass press" data-skip>${afterMark ? 'Пропустити' : 'Скасувати'}</button>
       <button class="btn primary block press" data-ok>Зберегти</button>
@@ -1819,11 +1117,10 @@ function openTaskNoteSheet(t, { afterMark = false } = {}) {
     setTimeout(() => ta.focus(), 350);
     sheet.querySelector('[data-skip]').addEventListener('click', () => closeSheet());
     sheet.querySelector('[data-ok]').addEventListener('click', async () => {
-      const jOn = journalSwitchOn(sheet);
       const txt = ta.value.trim();
-      await patchTask(t.id, { doneNote: txt, jAt: txt ? journalStamp(jOn, t.jAt) : 0 });
+      await patchTask(t.id, { doneNote: txt });
       closeSheet();
-      toast(noteToast(txt, jOn));
+      toast(txt ? 'Нотатку збережено' : 'Нотатку прибрано');
       rerender();
     });
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sheet.querySelector('[data-ok]').click(); });
@@ -1831,7 +1128,6 @@ function openTaskNoteSheet(t, { afterMark = false } = {}) {
 }
 /* ================= Режим сну ================= */
 const IMOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
-const ISUNRISE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v5M5.6 8.6l1.4 1.4M18.4 8.6L17 10M3 16h2M19 16h2M8 16a4 4 0 0 1 8 0M3 20h18"/></svg>';
 const IBULB = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>';
 const SLEEP_HABITS = {
   wake: { name: 'Підйом вчасно', full: 'встати за планом', min: 'встати до +1 год' },
@@ -1912,8 +1208,9 @@ function sleepTap(h, date) {
 
 async function markSleepHabit(h, date, v) {
   await setMark(h.id, date, v);
-  const row = currentView()?.querySelector(`.habit[data-id="${h.id}"]`);
-  if (row) { ripple(row); popEl(row.querySelector('.check')); if (v > 0) M.burst(row.querySelector('.check')); updateTodayDynamic(row); } else rerender();
+  const box = currentView()?.querySelector(`.sstep[data-id="${h.id}"] .tcheck`);
+  if (box && v > 0) { popEl(box); M.burst(box, { count: 8, radius: 26 }); }
+  setTimeout(rerender, box ? 260 : 0);
 }
 
 function openSleepTimeSheet(h, date) {
@@ -2051,21 +1348,6 @@ function openIdeaEdit(idea) {
   });
 }
 
-// Картка на екрані «Звички»
-function sleepCardHTML() {
-  if (!sleepActive() || S.selDate !== S.today) return '';
-  const cfg = S.sleepCfg;
-  const p = sleepPlan();
-  if (!p) {
-    const n = Math.max(0, -Math.round((parseKey(S.today) - parseKey(cfg.start)) / 864e5));
-    return `<button class="sleepcard glass press" data-act="sleep-open"><span class="sc-ic">${IMOON}</span>
-      <span class="sc-txt"><small>Режим сну</small><b>Старт ${n === 1 ? 'завтра' : 'через ' + n + ' ' + plural(n, 'день', 'дні', 'днів')}</b></span>${I.right}</button>`;
-  }
-  const hint = sleepHint(p);
-  return `<button class="sleepcard glass press" data-act="sleep-open"><span class="sc-ic">${IMOON}</span>
-    <span class="sc-txt"><small>Режим сну · етап ${p.idx + 1} з ${STAGES}</small>
-      <b>Підйом ${p.wake} · Відбій ${p.bed}</b>${hint ? `<em>${esc(hint)}</em>` : ''}</span>${I.right}</button>`;
-}
 function sleepHint(p) {
   const y = S.sleepDays[addDays(S.today, -1)];
   if (y && y.shift) return `Після ранньої зміни не відсипайся довше ніж до ${fromMin(toMin(p.planWake) + 60)}`;
@@ -2132,12 +1414,11 @@ function sleepChartHTML() {
 
 function renderSleep(el) {
   const cfg = S.sleepCfg;
-  const back = `<button class="icon-btn glass press" data-act="sleep-back" aria-label="Назад">${I.left}</button>`;
   if (!sleepActive()) {
     el.innerHTML = `
-      ${headHTML({ eyebrow: 'Звички', title: 'Режим сну', back, dot: false })}
+      ${headHTML({ eyebrow: 'Сон', title: 'Режим сну', actions: settingsBtn() })}
       <div class="empty glass"><span class="jbig sl">${IMOON}</span><h2>Перезапуск сну за 4 тижні</h2>
-        <p>Щотижня підйом і відбій зсуваються трохи раніше. Застосунок сам додасть звички, нагадуватиме про світло, каву й відбій і покаже прогрес.</p>
+        <p>Щотижня підйом і відбій зсуваються трохи раніше. Застосунок дасть кроки на кожен день, нагадуватиме про світло, каву й відбій і покаже прогрес.</p>
         <button class="btn primary press" data-act="sleep-setup">Налаштувати</button></div>`;
     return;
   }
@@ -2166,7 +1447,7 @@ function renderSleep(el) {
   const shifts = Object.values(S.sleepDays).filter((r) => r.shift && r.date >= S.today).length;
   const streak = sleepStreak();
   el.innerHTML = `
-    ${headHTML({ eyebrow: 'Режим сну' + (st ? ' · тиждень ' + wk : ''), title, back,
+    ${headHTML({ eyebrow: 'Режим сну' + (st ? ' · тиждень ' + wk : ''), title,
       actions: `<button class="icon-btn glass press" data-act="sleep-setup" aria-label="Налаштування режиму сну">${I.gear}</button>` })}
     <div class="cols">
     <div class="col sticky">
@@ -2179,8 +1460,10 @@ function renderSleep(el) {
       ${hint ? `<div class="sl-hint">${esc(hint)}</div>` : ''}
     </div>
     ${note}
+    ${sleepWeekHTML()}
     </div>
     <div class="col">
+    ${sleepStepsHTML()}
     <div class="sl-sec glass"><div class="sl-h"><b>Підйом за 30 днів</b><span>${streak ? streak + ' ' + plural(streak, 'день', 'дні', 'днів') + ' поспіль вчасно' : 'план пунктиром'}</span></div>${sleepChartHTML()}</div>
     <div class="set-group">
       <button class="set-row link" data-act="sleep-log"><div class="l"><b>Журнал сну</b><span>${cnt ? 'середній сон ' + fmtDur(Math.round(sum / cnt)) : 'записуй, коли ліг і встав'}</span></div>${I.right}</button>
@@ -2191,6 +1474,39 @@ function renderSleep(el) {
     </div>`;
   M.pulse(el.querySelector('.sl-line i.c'));
 }
+// Календар сну: останні 7 днів — коли встав (і скільки спав); вчасно — зелений, пізно — бурштиновий
+function sleepWeekHTML() {
+  const cells = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = addDays(S.today, -i);
+    const r = S.sleepDays[d] || {};
+    const p = sleepPlan(d);
+    const w = isTime(r.wake) ? r.wake : '';
+    const st = !w ? 'none' : p && toMin(w) - toMin(p.wake) <= WAKE_GRACE ? 'ok' : p ? 'late' : 'none';
+    const dur = sleepMinutes((S.sleepDays[d] || {}).bed, r.wake);
+    cells.push(`<button class="swd ${st}${d === S.today ? ' today' : ''}" data-act="sleep-day" data-date="${d}" aria-label="${esc(fmtLong.format(parseKey(d)))}${w ? ', встав о ' + w : ''}">
+      <small>${WD_SHORT[parseKey(d).getDay()]}</small><b>${w || '—'}</b><span>${dur != null ? Math.floor(dur / 60) + 'г ' + pad(dur % 60) : ''}</span></button>`);
+  }
+  const streak = sleepStreak();
+  return `<div class="sl-week"><div class="tsec-h">Календар сну${streak ? `<span>${streak} ${plural(streak, 'день', 'дні', 'днів')} поспіль вчасно</span>` : ''}</div>
+    <div class="swgrid">${cells.join('')}</div></div>`;
+}
+// Кроки режиму на сьогодні (підйом, світло, кава…) — відмічаються тут
+function sleepStepsHTML() {
+  if (!sleepPlan()) return '';
+  const order = SLEEP_ORDER.concat(['melatonin']);
+  const hs = S.habits.filter((h) => h.sleep && h.start <= S.today).sort((a, b) => order.indexOf(a.sleep) - order.indexOf(b.sleep));
+  if (!hs.length) return '';
+  const done = hs.filter((h) => val(h.id, S.today) > 0).length;
+  return `<div class="tsec"><div class="tsec-h">Кроки на сьогодні<span>${done} з ${hs.length}</span></div>
+    <div class="stagger tlist">${hs.map((h, i) => {
+      const v = val(h.id, S.today);
+      return `<button class="task sstep glass${v > 0 ? ' done' : ''}" data-act="sleep-step" data-id="${h.id}" style="--i:${i}" aria-label="${esc(h.name)}${v > 0 ? ', виконано' : ''}">
+        <span class="tcheck" aria-hidden="true">${I.check}</span>
+        <span class="tbody"><span class="tt">${esc(h.name)}</span><span class="tm soft">${sleepSub(h, v, S.today)}</span></span></button>`;
+    }).join('')}</div></div>`;
+}
+
 function openSleepLogSheet() {
   const rows = [];
   for (let i = 0; i < 14; i++) {
@@ -2319,277 +1635,24 @@ function openSleepSetup() {
   });
 }
 
-/* ================= Щоденник ================= */
-// Перемикач «Додати в щоденник»: запамʼятовуємо останній вибір
-const journalPref = () => { try { return localStorage.getItem('journalDefault') !== '0'; } catch (e) { return true; } };
-const journalOnFor = (jAt) => (jAt > 0 ? true : journalPref());
-const journalStamp = (on, prev) => (on ? prev || Date.now() : 0);
-const journalSwitchOn = (sheet) => {
-  const sw = sheet.querySelector('[data-journal]');
-  if (!sw) return false;
-  const on = sw.getAttribute('aria-checked') === 'true';
-  try { localStorage.setItem('journalDefault', on ? '1' : '0'); } catch (e) { /* ок */ }
-  return on;
-};
-const noteToast = (txt, jOn) => (!txt ? 'Нотатку прибрано' : jOn ? 'Збережено · є в щоденнику' : 'Нотатку збережено');
-function journalSwitchHTML(on, date) {
-  const when = date === S.today ? 'за сьогодні' : 'за ' + fmtDayMonth.format(parseKey(date));
-  return `<div class="set-group"><div class="set-row jswitch"><span class="jic">${I.book}</span>
-    <div class="l"><b>Додати в щоденник</b><span>Зʼявиться в записах ${esc(when)}</span></div>
-    <button type="button" class="switch" role="switch" aria-checked="${on}" aria-label="Додати в щоденник" data-journal></button></div></div>`;
-}
 
-async function saveJournal(data) {
-  const now = Date.now();
-  let j = data.id ? S.journal.find((x) => x.id === data.id) : null;
-  if (j) Object.assign(j, { date: data.date, text: data.text, updatedAt: now, dirty: true });
-  else {
-    j = { id: 'j-' + now.toString(36) + Math.random().toString(36).slice(2, 7), date: data.date, text: data.text,
-      createdAt: now, updatedAt: now, deleted: false, dirty: true };
-    S.journal.push(j);
-  }
-  await db.put('journal', { ...j });
-  scheduleSync();
-  return j;
-}
-async function deleteJournal(id) {
-  const j = S.journal.find((x) => x.id === id);
-  if (!j) return;
-  S.journal = S.journal.filter((x) => x.id !== id);
-  await db.put('journal', { ...j, deleted: true, updatedAt: Date.now(), dirty: true });
-  scheduleSync();
-}
 
-// Усі записи: власні + нотатки звичок і завдань, позначені «в щоденник»
-function journalEntries() {
-  const out = S.journal.map((j) => ({ kind: 'me', ref: j.id, date: j.date, at: j.createdAt, text: j.text }));
-  for (const [k, m] of S.marks) {
-    if (!m.jAt || !m.note) continue;
-    const [hid, date] = k.split('|');
-    const h = habitById(hid);
-    if (!h) continue;
-    let label = h.name;
-    if (isCount(h) && m.amount != null) label += ` · ${fmtNum(m.amount)} / ${fmtNum(h.target)}${h.unit ? ' ' + h.unit : ''}`;
-    else if (m.value === 1) label += ' · мінімум';
-    out.push({ kind: 'habit', ref: k, date, at: m.jAt, text: m.note, label, done: m.value > 0 });
-  }
-  for (const t of S.tasks) {
-    if (!t.jAt || !t.doneNote) continue;
-    out.push({ kind: 'task', ref: t.id, date: t.date, at: t.jAt, text: t.doneNote, label: t.title + (t.time ? ' · ' + timeRange(t) : ''), done: t.done });
-  }
-  return out;
-}
-const J_FILTERS = [['all', 'Усе'], ['me', 'Мої'], ['habit', 'Звички'], ['task', 'План']];
-const jDayTitle = (d) => (d === S.today ? 'Сьогодні' : d === addDays(S.today, -1) ? 'Вчора' : cap(fmtDayMonth.format(parseKey(d))));
-const jDaySub = (d) => (d === S.today || d === addDays(S.today, -1) ? fmtWdShortDate.format(parseKey(d)) : fmtWeekday.format(parseKey(d)));
 
-function journalCard(e, i) {
-  const time = e.at ? fmtTime.format(new Date(e.at)) : '';
-  const pill = e.kind === 'me' ? '<span></span>'
-    : `<span class="jsrc jp-${e.kind}">${e.done ? I.check : ''}<span>${esc(e.label)}</span></span>`;
-  return `<button class="jcard glass" data-act="j-open" data-kind="${e.kind}" data-ref="${esc(e.ref)}" style="--i:${i}">
-    <span class="jtop">${pill}<span class="jtime">${esc(time)}</span></span>
-    <span class="jtext">${esc(e.text)}</span>
-  </button>`;
-}
-function journalListHTML() {
-  const all = journalEntries();
-  const q = S.jQuery.trim().toLowerCase();
-  const list = all.filter((e) => (S.jFilter === 'all' || e.kind === S.jFilter)
-    && (!q || e.text.toLowerCase().includes(q) || (e.label || '').toLowerCase().includes(q)))
-    .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.at - a.at));
-  if (!all.length) {
-    return `<div class="empty glass jempty"><span class="jbig">${I.book}</span><h2>Тут буде твій щоденник</h2>
-      <p>Пиши про свій день через «+». А нотатки «Як пройшло?» до звичок і справ потрапляють сюди, якщо увімкнути «Додати в щоденник».</p>
-      <button class="btn primary press" data-act="j-add">${I.plus.replace('<svg', '<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"')}Написати запис</button></div>`;
-  }
-  if (!list.length) return `<div class="jnone">${q ? 'Нічого не знайдено' : 'Тут поки порожньо'}</div>`;
-  let html = '', day = null, i = 0;
-  for (const e of list) {
-    if (e.date !== day) {
-      if (day) html += '</div>';
-      day = e.date;
-      html += `<div class="jday"><div class="jdayh"><b>${esc(jDayTitle(day))}</b><span>${esc(jDaySub(day))}</span></div>`;
-    }
-    html += journalCard(e, Math.min(i++, 12));
-  }
-  return html + '</div>';
-}
-function renderJournal(el) {
-  const total = journalEntries().length;
-  const month = cap(new Intl.DateTimeFormat('uk', { month: 'long' }).format(parseKey(S.today)));
-  el.innerHTML = `
-    ${headHTML({ eyebrow: month + (total ? ' · ' + total + ' ' + plural(total, 'запис', 'записи', 'записів') : ''), title: 'Щоденник',
-      actions: `<button class="icon-btn glass press${S.jSearch ? ' on' : ''}" data-act="j-search" aria-label="Пошук" aria-pressed="${S.jSearch}">${I.search}</button><button class="icon-btn lime press" data-act="j-add" aria-label="Новий запис">${I.plus}</button>` })}
-    ${S.jSearch ? `<label class="jsearch glass">${I.search}<input data-jq type="search" placeholder="Пошук у записах" value="${esc(S.jQuery)}" autocomplete="off" enterkeyhint="search"></label>` : ''}
-    ${segHTML(J_FILTERS, S.jFilter, 'j-filter', 'Фільтр')}
-    <div class="jlist" data-jlist>${journalListHTML()}</div>`;
-  const qi = el.querySelector('[data-jq]');
-  if (qi) qi.addEventListener('input', () => { S.jQuery = qi.value; el.querySelector('[data-jlist]').innerHTML = journalListHTML(); });
-}
 
-function openJournalSheet(j = null) {
-  let date = j ? j.date : S.today;
-  openSheet(`
-    <div class="jsheet-head"><h2>${j ? 'Запис' : 'Новий запис'}</h2>
-      <label class="jdate glass">${ICAL}<span data-jdate-l></span><input type="date" data-jdate value="${date}" max="${S.today}" aria-label="Дата запису"></label></div>
-    <label for="j-text" class="sr-only">Текст запису</label>
-    <textarea id="j-text" class="note-input big jta" rows="8" maxlength="3000" placeholder="Як пройшов день? Що вдалось, що думаєш, за що вдячний…">${esc(j ? j.text : '')}</textarea>
-    <button class="btn primary block press" data-ok>Зберегти запис</button>
-    ${j ? '<button class="btn danger block press" data-del>Видалити запис</button>' : ''}
-  `, (sheet) => {
-    const ta = sheet.querySelector('#j-text');
-    const di = sheet.querySelector('[data-jdate]');
-    const paintDate = () => { sheet.querySelector('[data-jdate-l]').textContent = date === S.today ? 'Сьогодні' : date === addDays(S.today, -1) ? 'Вчора' : fmtShortDM.format(parseKey(date)); };
-    di.addEventListener('change', () => { if (/^\d{4}-\d{2}-\d{2}$/.test(di.value)) { date = di.value; paintDate(); } });
-    paintDate();
-    if (!j) setTimeout(() => ta.focus(), 350);
-    sheet.querySelector('[data-ok]').addEventListener('click', async () => {
-      const text = ta.value.trim();
-      if (!text) { ta.focus(); toast('Напиши хоч кілька слів'); return; }
-      await saveJournal({ id: j?.id, date, text });
-      closeSheet();
-      toast(j ? 'Запис оновлено' : 'Запис додано');
-      if (S.tab === 'journal') rerenderAnimated();
-    });
-    sheet.querySelector('[data-del]')?.addEventListener('click', async () => {
-      if (!confirm('Видалити цей запис?')) return;
-      await deleteJournal(j.id);
-      closeSheet();
-      toast('Запис видалено');
-      rerender();
-    });
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) sheet.querySelector('[data-ok]').click(); });
-  });
-}
 
 function todayAllDone() {
   const l = tasksOn(S.today);
   return l.length > 0 && l.every((t) => t.done) && carriedTasks().length === 0;
 }
 
-// Конфеті, коли день зараховано або тижнева ціль звички щойно виконана
-function celebrate(h, date, before, row) {
-  if (!before.day && dayCounted(date)) {
-    confetti(currentView().querySelector('.ring'));
-    M.glow(currentView().querySelector('[data-progress]'));
-    toast(date === S.today ? 'День зараховано — ланцюжок росте' : 'День зараховано');
-  } else if (!isDaily(h) && !before.week && weekMet(h, weekStart(date))) {
-    confetti(row?.querySelector('.check') || currentView().querySelector('.ring'));
-    toast(`Тижнева ціль: ${h.name} ✓`);
-  }
-}
 
 /* ================= Події ================= */
-let pressTimer = null, suppressClick = false, pressRow = null, pressXY = null;
-views.addEventListener('pointerdown', (e) => {
-  const row = e.target.closest('.habit');
-  if (!row) return;
-  pressRow = row; pressXY = [e.clientX, e.clientY];
-  pressTimer = setTimeout(() => {
-    row.classList.add('holding');
-    suppressClick = true;
-    setTimeout(() => row.classList.remove('holding'), 200);
-    openHabitSheet(S.habits.find((h) => h.id === row.dataset.id));
-  }, 550);
-});
-const cancelPress = () => { clearTimeout(pressTimer); pressRow = null; };
-views.addEventListener('pointerup', cancelPress);
-views.addEventListener('pointercancel', cancelPress);
-views.addEventListener('pointermove', (e) => {
-  if (pressRow && pressXY && Math.hypot(e.clientX - pressXY[0], e.clientY - pressXY[1]) > 10) cancelPress();
-});
-views.addEventListener('contextmenu', (e) => {
-  const row = e.target.closest('.habit');
-  if (!row) return;
-  e.preventDefault();
-  if (e.pointerType !== 'touch' && e.button === 2) openHabitSheet(S.habits.find((h) => h.id === row.dataset.id));
-});
-
 views.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-act]');
   if (!t) return;
   const act = t.dataset.act;
-  if (act === 'habit') {
-    if (suppressClick) { suppressClick = false; return; }
-    const id = t.dataset.id;
-    const date = S.selDate;
-    const hb = habitById(id);
-    const before = { day: dayCounted(date), week: !isDaily(hb) && weekMet(hb, weekStart(date)) };
-    if (isCount(hb)) {
-      openAmountSheet(hb, date, () => {
-        const row = currentView()?.querySelector(`.habit[data-id="${id}"]`);
-        if (row) { ripple(row); popEl(row.querySelector('.check')); if (val(id, date) > 0) M.burst(row.querySelector('.check')); }
-        updateTodayDynamic(row);
-        celebrate(hb, date, before, row);
-      });
-      return;
-    }
-    const prevVal = val(id, date);
-    if (hb.sleep && prevVal === 0 && sleepTap(hb, date)) return;
-    const v = nextVal(prevVal);
-    ripple(t, e);
-    popEl(t.querySelector('.check'));
-    await setMark(id, date, v);
-    if (v > 0 && prevVal === 0) M.burst(t.querySelector('.check'));
-    updateTodayDynamic(t);
-    celebrate(hb, date, before, t);
-    if (hb.askNote && prevVal === 0 && v > 0) setTimeout(() => openNoteSheet(hb, date, { afterMark: true }), 380);
-  } else if (act === 'habit-note') {
-    const hb = habitById(t.dataset.id);
-    if (hb) openNoteSheet(hb, S.selDate);
-  } else if (act === 'week-nav') {
-    weekNav(Number(t.dataset.d));
-  } else if (act === 'day') {
-    if (suppressClick) return;
-    S.selDate = t.dataset.date;
-    rerenderAnimated();
-  } else if (act === 'add') {
-    openHabitSheet();
-  } else if (act === 'template') {
-    const tp = TEMPLATES[+t.dataset.i];
-    await saveHabit({ ...tp });
-    toast('Додано: ' + tp.name);
-    rerenderAnimated();
-  } else if (act === 'settings') {
+  if (act === 'settings') {
     openSettings();
-  } else if (act === 'cell') {
-    const { id, date } = t.dataset;
-    const hc = habitById(id);
-    if (isCount(hc)) {
-      openAmountSheet(hc, date, () => rerender());
-      return;
-    }
-    await setMark(id, date, nextVal(val(id, date)));
-    t.classList.remove('v0', 'v1', 'v2');
-    t.classList.add('v' + val(id, date));
-    popEl(t);
-    const mi = monthInfo();
-    const bar = currentView().querySelector(`[data-bar="${date}"] i`);
-    if (bar) bar.style.height = Math.max(3, Math.round((dayScore(date) || 0) * 28)) + 'px';
-    currentView().querySelector('[data-kpis]').innerHTML = tableKpis(mi);
-    const h = S.habits.find((x) => x.id === id);
-    const rs = currentView().querySelector(`[data-rs="${id}"]`);
-    if (rs) rs.textContent = rowScore(h, mi);
-  } else if (act === 'prog') {
-    if (S.progMode === t.dataset.v) return;
-    S.progMode = t.dataset.v;
-    rerenderAnimated();
-  } else if (act === 'month') {
-    S.monthOffset = Math.min(0, S.monthOffset + Number(t.dataset.d));
-    rerenderAnimated();
-  } else if (act === 'period') {
-    if (S.period === t.dataset.p) return;
-    S.period = t.dataset.p;
-    const seg = t.closest('.seg');
-    seg.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === t); b.setAttribute('aria-selected', b === t); });
-    placeKnob(currentView());
-    setTimeout(() => rerenderAnimated(), 120);
-  } else if (act === 'plan-mode') {
-    if (S.planMode === t.dataset.v) return;
-    S.planMode = t.dataset.v;
-    if (S.planMode === 'cal') { const p = parseKey(S.planDate), n = parseKey(S.today); S.calOffset = (p.getFullYear() - n.getFullYear()) * 12 + p.getMonth() - n.getMonth(); }
-    rerenderAnimated();
   } else if (act === 'plan-day') {
     S.planDate = t.dataset.date;
     S.calOffset = monthsFromToday(S.planDate);
@@ -2597,9 +1660,8 @@ views.addEventListener('click', async (e) => {
   } else if (act === 'plan-open') {
     S.planDate = t.dataset.date;
     S.calOffset = monthsFromToday(S.planDate);
-    if (S.planMode === 'cal') { rerender(); return; } // у календарі — показуємо справи дня під ним
-    S.planMode = 'day';
-    rerenderAnimated();
+    if (S.tab === 'cal') { rerender(); return; } // у календарі — показуємо справи дня під ним
+    showTab('day');
   } else if (act === 'cal-nav') {
     S.calOffset += Number(t.dataset.d);
     rerenderAnimated();
@@ -2611,11 +1673,12 @@ views.addEventListener('click', async (e) => {
   } else if (act === 'task-edit') {
     const task = S.tasks.find((x) => x.id === t.dataset.id);
     if (task) openTaskSheet(task);
-  } else if (act === 'sleep-open') {
-    showTab('sleep');
-  } else if (act === 'sleep-back') {
-    S.selDate = S.today;
-    showTab('today');
+  } else if (act === 'sleep-step') {
+    const hb = habitById(t.dataset.id);
+    if (!hb) return;
+    const prevVal = val(hb.id, S.today);
+    if (prevVal === 0 && sleepTap(hb, S.today)) return;
+    await markSleepHabit(hb, S.today, nextVal(prevVal));
   } else if (act === 'sleep-setup') {
     openSleepSetup();
   } else if (act === 'sleep-repeat') {
@@ -2638,22 +1701,6 @@ views.addEventListener('click', async (e) => {
   } else if (act === 'idea-open') {
     const idea = S.ideas.find((x) => x.id === t.dataset.id);
     if (idea) openIdeaEdit(idea);
-  } else if (act === 'j-filter') {
-    if (S.jFilter === t.dataset.v) return;
-    S.jFilter = t.dataset.v;
-    rerender();
-  } else if (act === 'j-search') {
-    S.jSearch = !S.jSearch;
-    if (!S.jSearch) S.jQuery = '';
-    rerender();
-    if (S.jSearch) currentView()?.querySelector('[data-jq]')?.focus();
-  } else if (act === 'j-add') {
-    openJournalSheet();
-  } else if (act === 'j-open') {
-    const { kind, ref } = t.dataset;
-    if (kind === 'me') { const j = S.journal.find((x) => x.id === ref); if (j) openJournalSheet(j); }
-    else if (kind === 'habit') { const [hid, date] = ref.split('|'); const hb = habitById(hid); if (hb) openNoteSheet(hb, date); }
-    else if (kind === 'task') { const task = S.tasks.find((x) => x.id === ref); if (task) openTaskNoteSheet(task); }
   } else if (act === 'dismiss-install') {
     localStorage.setItem('installDismissed', '1');
     t.closest('.install').remove();
@@ -2667,18 +1714,16 @@ views.addEventListener('click', async (e) => {
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => {
   M.tabBounce(b.querySelector('svg'));
   if (S.tab === b.dataset.tab) { currentView()?.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  if (b.dataset.tab === 'today') S.selDate = S.today;
-  if (b.dataset.tab === 'plan') { S.planDate = S.today; S.planMode = 'day'; S.calOffset = 0; }
+  if (b.dataset.tab !== 'sleep') { S.planDate = S.today; S.calOffset = 0; }
   showTab(b.dataset.tab);
 }));
 window.addEventListener('resize', () => { moveIndicator(); });
-window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; if (S.tab === 'today') rerender(); });
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; if (S.tab === 'day') rerender(); });
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   const now = todayKey();
   if (now !== S.today) {
-    if (S.selDate === S.today) S.selDate = now;
     if (S.planDate === S.today) S.planDate = now;
     S.today = now;
     generateInstances().then(rerenderAnimated);
@@ -2700,19 +1745,18 @@ async function start() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
     navigator.serviceWorker.addEventListener('message', (e) => {
-      if (e.data && e.data.type === 'open-today') { S.selDate = S.today; showTab('today'); }
-      if (e.data && e.data.type === 'open-tab' && TABS.includes(e.data.tab)) {
-        if (e.data.tab === 'plan') { S.planMode = 'day'; S.planDate = S.today; }
-        showTab(e.data.tab);
+      if (e.data && (e.data.type === 'open-today' || e.data.type === 'open-tab')) {
+        const tab = tabOf(e.data.tab);
+        if (tab !== 'sleep') S.planDate = S.today;
+        showTab(tab);
       }
     });
   }
   requestPersistence();
   await loadState();
   await generateInstances();
-  let want = new URLSearchParams(location.search).get('tab');
-  if (want === 'table' || want === 'stats') { S.progMode = want === 'table' ? 'table' : 'week'; want = 'progress'; }
-  showTab(TABS.includes(want) ? want : 'today');
+  showTab(tabOf(new URLSearchParams(location.search).get('tab')));
+  turnOffHabitReminder();
   initSync(onServerMerge);
   maybeShowIntro();
 }
