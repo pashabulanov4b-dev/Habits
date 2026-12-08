@@ -62,7 +62,7 @@ export function taskMessage(t) {
     title: t.title,
     body: range ? `Сьогодні о ${range}` : 'Нагадування з плану на сьогодні',
     tag: 'task-' + t.id,
-    url: '/?tab=plan'
+    url: '/?tab=day'
   };
 }
 

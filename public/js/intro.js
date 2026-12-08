@@ -1,12 +1,11 @@
-// «Звички» · вітальні сторінки при першому відкритті (і після великого оновлення) — як у FinTrack / Telegram.
+// «Календар» · вітальні сторінки при першому відкритті (і після великого оновлення) — як у FinTrack / Telegram.
 // Гортаються пальцем (scroll-snap) або кнопкою «Далі»; анімації мініатюр стартують, коли сторінка на екрані.
 // Показується один раз на кожну версію INTRO_VERSION. Відкрити ще раз: Налаштування → «Що вміє застосунок».
 
-const INTRO_VERSION = '2';
+const INTRO_VERSION = '3';
 const KEY = 'introSeen';
 
 const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-const FLAME = '<svg viewBox="0 0 24 24"><path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-6 1-9z"/></svg>';
 const MOON = '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>';
 const SUN = '<svg viewBox="0 0 24 24"><path d="M12 3v5M5.6 8.6l1.4 1.4M18.4 8.6L17 10M3 16h2M19 16h2M8 16a4 4 0 0 1 8 0M3 20h18"/></svg>';
 const BELL = '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>';
@@ -14,19 +13,12 @@ const REP = '<svg viewBox="0 0 24 24"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a
 const FILE = '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6M9 14l3 3 3-3"/></svg>';
 
 const SLIDES = [
-  { t: 'Звички, план і щоденник', d: 'Усе для твого дня в одному місці. Працює без інтернету, а коли він зʼявляється — синхронізується з іншими пристроями.', art: `
+  { t: 'Календар і сон', d: 'План на кожен день і режим сну в одному місці. Працює без інтернету, а коли він зʼявляється — синхронізується з іншими пристроями.', art: `
     <div class="in-hero">
       <div class="in-orb a"></div><div class="in-orb b"></div><div class="in-orb c"></div>
       <div class="in-icon">${CHECK}</div>
       <div class="in-ring"><svg viewBox="0 0 120 120"><circle class="t" cx="60" cy="60" r="52"/><circle class="v" cx="60" cy="60" r="52" pathLength="100"/></svg><b>86%</b></div>
       <b class="in-spark s1"></b><b class="in-spark s2"></b><b class="in-spark s3"></b>
-    </div>` },
-  { t: 'Відмічай одним дотиком', d: 'Тап — і звичка зарахована. Якщо звичка з кількістю, вводиш скільки зробив: 19 з 20 сторінок теж рахується. Вогник — твій ланцюжок днів.', art: `
-    <div class="in-list">
-      <div class="in-hab h1"><span class="n"><b>Спорт</b><small>3 рази на тиждень · 2/3</small></span><i class="fl">${FLAME}5</i><i class="ck">${CHECK}</i></div>
-      <div class="in-hab h2"><span class="n"><b>Читання</b><small><em class="cnt"><i>0</i><i>12</i><i>19</i></em> / 20 стор.</small></span><i class="fl">${FLAME}12</i><i class="ck num">19</i><i class="bar"></i></div>
-      <div class="in-hab h3"><span class="n"><b>Німецька</b><small>Мета: 20 слів</small></span><i class="fl">${FLAME}8</i><i class="ck">${CHECK}</i></div>
-      <i class="in-tap"></i>
     </div>` },
   { t: 'План на будь-який день', d: 'Справи з часом «14:20–18:00», нагадування, повтори щотижня. Важливі дні — Appointment, іспит — світяться червоною крапкою.', art: `
     <div class="in-plan">
@@ -35,29 +27,17 @@ const SLIDES = [
       <div class="in-task t2"><i class="bx"></i><span><b>Kaffeesack</b><small>Зараз · до 18:00</small></span><em class="tm rng">14:20–18:00</em></div>
       <div class="in-task t3"><i class="bx on">${CHECK}</i><span><b>Спортзал <em class="rp">${REP}</em></b><small>пн, ср, пт</small></span><em class="tm">18:00</em></div>
     </div>` },
-  { t: 'Щоденник', d: 'Пиши про свій день. А нотатки «Як пройшло?» після звичок і справ потрапляють сюди одним перемикачем.', art: `
-    <div class="in-jr">
-      <div class="in-sheet"><b>Як пройшло?</b><span class="in-typed"><span>Біг 5 км, легко</span></span><div class="in-sw"><small>Додати в щоденник</small><i></i></div></div>
-      <div class="in-jc j1"><span class="pill me">Мій запис</span><p>Продуктивний день, нарешті розібрався з документами.</p></div>
-      <div class="in-jc j2"><span class="pill hb">${CHECK}Спорт</span><p>Біг 5 км, легко</p></div>
-    </div>` },
   { t: 'Режим сну', d: 'Чотири тижні, щоб засинати й вставати раніше. Щотижня підйом трохи раніше, нагадування про світло, каву й відбій.', art: `
     <div class="in-sleep">
       <div class="in-moon">${MOON}</div>
       <div class="in-times"><span>${SUN}<small>Підйом</small><b class="roll"><i>11:00</i><i>10:30</i><i>09:45</i><i>08:00</i></b></span><span>${MOON}<small>Відбій</small><b class="roll"><i>03:00</i><i>02:30</i><i>02:00</i><i>00:30</i></b></span></div>
       <div class="in-steps">${[1, 2, 3, 4].map((n, i) => `<i style="--d:${0.4 + i * 0.45}s">Етап ${n}</i>`).join('')}</div>
     </div>` },
-  { t: 'Бачиш свій прогрес', d: 'Таблиця місяця, відсоток кожного дня й найдовші ланцюжки — видно, як звички стають звичкою.', art: `
-    <div class="in-stats">
-      <div class="in-grid">${Array.from({ length: 28 }, (_, i) => { const v = [2, 2, 1, 2, 0, 2, 2, 2, 2, 1, 2, 2, 0, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2][i]; return `<i class="v${v}" style="--d:${i * 28}ms"></i>`; }).join('')}</div>
-      <div class="in-bars">${[40, 62, 55, 80, 72, 90, 100].map((h, i) => `<i style="--h:${h}%;--d:${0.9 + i * 0.07}s"></i>`).join('')}</div>
-      <div class="in-kpi"><span><b>92%</b><small>за тиждень</small></span><span><b>${FLAME}12</b><small>днів поспіль</small></span></div>
-    </div>` },
-  { t: 'Нагадування й копія', d: 'Увімкни нагадування в ⚙️ Налаштуваннях. А раз на тиждень-два зберігай резервну копію — так дані точно не загубляться.', art: `
+  { t: 'Нагадування й копія', d: 'Нагадування про справи вмикаються прямо в завданні. А раз на тиждень-два зберігай резервну копію — так дані точно не загубляться.', art: `
     <div class="in-last">
       <div class="in-push"><i>${BELL}</i><span><b>Відбій через 15 хв</b><small>Лягай о 02:00.</small></span></div>
-      <div class="in-push p2"><i class="lime">${CHECK}</i><span><b>Залишилось: 1 звичка</b><small>Читання — ще встигаєш.</small></span></div>
-      <div class="in-file">${FILE}<span>zvychky-копія.json</span></div>
+      <div class="in-push p2"><i class="lime">${CHECK}</i><span><b>Здати документи</b><small>Сьогодні о 10:00</small></span></div>
+      <div class="in-file">${FILE}<span>kalendar-копія.json</span></div>
     </div>` }
 ];
 
