@@ -1694,3 +1694,15 @@ button, input, textarea, select { font-family: var(--sans); }
 .tl-row.pt .tl-dot::before { top: 38px; }
 .tl-row.pt .tl-dot .ln.up { height: 44px; }
 .tl-row.pt .tl-dot .ln.dn { top: 44px; }
+/* Пропорції: відрізок справи довший за пунктир паузи.
+   Точки — за 14px від верху і низу картки; відрізок 60px, пауза ~46px. */
+.tl-row.span .tl-time { padding: 6px 0 14px; }
+.tl-row.span .tl-dot::before { top: 8px; }
+.tl-row.span .tl-dot .end { bottom: 16px; }
+.tl-row.span .tl-dot .tl-seg { top: 14px; bottom: 22px; }
+.tl-row.span .tl-dot .ln.up { height: 14px; }
+.tl-row.span .tl-dot .ln.dn { height: 22px; }
+.tl-gap { height: 10px; }
+/* пунктир із чіткими рисками 4px / 4px, навіть на короткій паузі */
+.tl-dot .ln { width: 2px; border-left: 0; background: repeating-linear-gradient(to bottom, rgba(242,235,221,.28) 0 4px, transparent 4px 8px); }
+.tl-dot .ln.j { background: rgba(242,235,221,.1); }
