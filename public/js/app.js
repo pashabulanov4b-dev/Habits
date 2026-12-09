@@ -825,7 +825,7 @@ function dayTimeline(date, timed, startI) {
       out += `<div class="tl-gap" aria-hidden="true"><span></span><span class="tl-dot"><i class="ln full"></i></span></div>`;
     }
     const span = r.end && r.e > r.m;
-    const line = `${k ? `<i class="ln up${joinUp ? ' j' : ''}"></i>` : ''}${span ? '<i class="seg"></i><i class="end"></i>' : ''}${next ? `<i class="ln dn${joinDn ? ' j' : ''}"></i>` : ''}`;
+    const line = `${k ? `<i class="ln up${joinUp ? ' j' : ''}"></i>` : ''}${span ? '<i class="tl-seg"></i><i class="end"></i>' : ''}${next ? `<i class="ln dn${joinDn ? ' j' : ''}"></i>` : ''}`;
     out += `<div class="tl-row ${r.cls}${span ? ' span' : r.t ? ' pt' : ''}${k === rows.length - 1 ? ' last' : ''}" style="--i:${i++}">
       <span class="tl-time"><b>${r.time}</b>${span ? `<small>${r.end}</small>` : ''}</span><span class="tl-dot" aria-hidden="true">${line}</span>${r.html}</div>`;
     prevEnd = Math.max(prevEnd ?? r.e, r.e);

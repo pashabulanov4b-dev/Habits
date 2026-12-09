@@ -1661,12 +1661,12 @@ button, input, textarea, select { font-family: var(--sans); }
 .tl-time { display: flex; flex-direction: column; justify-content: space-between; text-align: left; padding: 14px 0 22px; font-size: 13px; font-weight: 700; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tl-time b { font-weight: 700; }
 .tl-time small { display: block; font-size: 13px; font-weight: 700; line-height: 16px; color: var(--faint); }
-.tl-dot { position: relative; --dc: var(--sage); --df: var(--bg); --seg: #526453; }
+.tl-dot { position: relative; --dc: var(--sage); --df: var(--bg); --seg: #6F8A70; }
 .tl-dot::after { display: none !important; }
 .tl-dot::before { left: 1px; top: 16px; width: 12px; height: 12px; border-radius: 6px; border: 2px solid var(--dc); background: var(--df); box-sizing: border-box; z-index: 2; }
 .tl-dot i { position: absolute; display: block; }
 .tl-dot .end { left: 1px; bottom: 24px; width: 12px; height: 12px; border-radius: 6px; border: 2px solid var(--dc); background: var(--df); box-sizing: border-box; z-index: 2; }
-.tl-dot .seg { left: 6px; top: 22px; bottom: 30px; width: 2px; border-radius: 1px; background: var(--seg); z-index: 1; }
+.tl-dot .tl-seg { left: 5.75px; top: 22px; bottom: 30px; width: 2.5px; padding: 0; border-radius: 2px; background: var(--seg); z-index: 1; }
 .tl-dot .ln { left: 6px; width: 0; border-left: 2px dashed rgba(242,235,221,.18); }
 .tl-dot .ln.j { border-left-style: solid; border-left-color: rgba(242,235,221,.1); }
 .tl-dot .ln.up { top: 0; height: 22px; }
@@ -1679,10 +1679,10 @@ button, input, textarea, select { font-family: var(--sans); }
 /* стани точок */
 .tl-row.sleep .tl-dot { --dc: var(--mist); }
 .tl-row.sleep.done .tl-dot { --df: var(--mist); }
-.tl-row.work .tl-dot { --dc: var(--bronze); --df: var(--bronze); --seg: #665436; }
+.tl-row.work .tl-dot { --dc: var(--bronze); --df: var(--bronze); --seg: #8A7046; }
 .tl-row.done .tl-dot { --df: var(--sage); }
 .tl-row.imp:not(.done) .tl-dot { --dc: var(--text); }
-.tl-row.now:not(.done) .tl-dot { --dc: var(--sand); --df: var(--sand); --seg: #7C745F; }
+.tl-row.now:not(.done) .tl-dot { --dc: var(--sand); --df: var(--sand); --seg: #A89A7E; }
 .tl-row.now:not(.done) .tl-dot::before { box-shadow: 0 0 0 4px rgba(217,199,163,.18); }
 .tl-row.now .tl-time b { color: var(--sand); }
 .tl-row.done .tl-time, .tl-row.done .tl-time small { color: var(--faint); }
