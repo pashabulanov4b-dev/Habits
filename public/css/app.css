@@ -1645,3 +1645,8 @@ button, input, textarea, select { font-family: var(--sans); }
 .shift::before { left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--pc); }
 .shift.abs { align-items: center; min-height: 52px; }
 .shift.abs .sh-body b { color: var(--text); }
+/* Календар: сітка просто на фоні, без картки-блоку (як на макеті) */
+.view[data-view="cal"] .calcard, .view[data-view="cal"] .calcard.glass { background: none; border: 0; box-shadow: none; padding: 0; border-radius: 0; }
+.view[data-view="cal"] .cgrid { gap: 4px; }
+.view[data-view="cal"] .cgrid.wds { padding-bottom: 4px; }
+.view[data-view="cal"] .ccell { height: 46px; border-radius: 14px; font-size: 16px; }
