@@ -46,7 +46,9 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function cleanTask(t) {
   if (!t || !TASK_RE.test(t.id) || !DATE_RE.test(t.date)) return null;
   const time = TIME_RE.test(t.time || '') ? t.time : '';
-  const endTime = time && TIME_RE.test(t.endTime || '') && t.endTime > time ? t.endTime : '';
+  const shift = t.kind === 'shift';
+  // у зміни кінець може бути після півночі (17:00–01:00), у справи — лише пізніше за початок
+  const endTime = time && TIME_RE.test(t.endTime || '') && (shift ? t.endTime !== time : t.endTime > time) ? t.endTime : '';
   // точний час нагадування; старі версії слали лише remind + time → за 15 хв до початку
   let remindAt = TIME_RE.test(t.remindAt || '') ? t.remindAt : '';
   if (!remindAt && t.remind && time) {
@@ -65,6 +67,10 @@ export function cleanTask(t) {
     note: str(t.note, 500),
     askNote: !!t.askNote,
     important: !!t.important,
+    // робоча зміна: місце (p-…), відсутність (лікарняний / відпустка / свято)
+    kind: shift ? 'shift' : 'task',
+    place: shift && PLACE_RE.test(t.place || '') ? t.place : '',
+    absence: shift && ['sick', 'vacation', 'holiday'].includes(t.absence) ? t.absence : '',
     // повторення: правило (repeat = дні тижня 0–6, 0 = неділя) і його копії на конкретні дні (rule = id правила)
     repeat: Array.isArray(t.repeat) ? [...new Set(t.repeat.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [],
     until: DATE_RE.test(t.until || '') ? t.until : '',
@@ -113,6 +119,26 @@ export function cleanSleep(r) {
     return { ...base, kind: 'day', date, bed: tm(r.bed), wake: tm(r.wake), shift: tm(r.shift) };
   }
   return { ...base, kind: 'idea', date: DATE_RE.test(r.date) ? r.date : '1970-01-01', text: str(r.text, 1000), createdAt: num(r.createdAt) };
+}
+
+// Робоче місце: назва, колір, дорога (хв), перерва (хв), норма годин на тиждень
+const PLACE_RE = /^p-[a-z0-9]{2,40}$/;
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const int = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
+export function cleanPlace(p) {
+  if (!p || !PLACE_RE.test(p.id)) return null;
+  return {
+    id: p.id,
+    name: str(p.name, 40) || 'Робота',
+    color: COLOR_RE.test(p.color || '') ? p.color : '#E8C77A',
+    commute: int(p.commute, 0, 240, 20),
+    breakMin: int(p.breakMin, 0, 120, 30),
+    weekly: int(p.weekly, 0, 80, 0),
+    order: num(p.order),
+    createdAt: num(p.createdAt),
+    updatedAt: num(p.updatedAt),
+    deleted: !!p.deleted
+  };
 }
 
 export const parse = (v) => (typeof v === 'string' ? JSON.parse(v) : v);

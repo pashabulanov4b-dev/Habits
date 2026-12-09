@@ -1,6 +1,6 @@
 // Локальне сховище на телефоні (IndexedDB). Працює повністю офлайн.
 const DB_NAME = 'habits-db';
-const DB_VERSION = 4; // v2: + tasks (планувальник), v3: + journal (щоденник), v4: + sleep (режим сну)
+const DB_VERSION = 5; // v2: + tasks, v3: + journal, v4: + sleep, v5: + places (робочі місця)
 let dbPromise = null;
 
 function open() {
@@ -15,6 +15,7 @@ function open() {
       if (!db.objectStoreNames.contains('tasks')) db.createObjectStore('tasks', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('journal')) db.createObjectStore('journal', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('sleep')) db.createObjectStore('sleep', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('places')) db.createObjectStore('places', { keyPath: 'id' });
     };
     req.onsuccess = () => { req.result.onversionchange = () => req.result.close(); resolve(req.result); };
     req.onerror = () => reject(req.error);

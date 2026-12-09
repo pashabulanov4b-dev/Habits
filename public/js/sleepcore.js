@@ -72,6 +72,22 @@ export function planOn(cfg, days, date) {
   return { ...st, ...s, planWake: s.wake, wake: shift || s.wake, shift };
 }
 
+/**
+ * Робочі зміни → ранній підйом. shiftWakes: { 'YYYY-MM-DD': 'HH:MM' } (підйом, порахований із зміни).
+ * Береться, лише якщо він раніше за підйом етапу; ручна «рання зміна» з журналу сну має перевагу.
+ */
+export function withShiftWakes(cfg, days, shiftWakes) {
+  const out = { ...(days || {}) };
+  for (const [date, wake] of Object.entries(shiftWakes || {})) {
+    if (!isTime(wake)) continue;
+    if (out[date] && isTime(out[date].shift)) continue;
+    const p = planOn(cfg, {}, date);
+    if (!p || toMin(wake) >= toMin(p.wake)) continue;
+    out[date] = { ...(out[date] || {}), date, shift: wake, auto: true };
+  }
+  return out;
+}
+
 /** Сповіщення на сьогодні: [{key, at, title, body}] */
 export function sleepNotifs(plan) {
   if (!plan) return [];

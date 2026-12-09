@@ -2,7 +2,8 @@ import webpush from 'web-push';
 import { redis, keys, noDb } from './_lib/redis.js';
 import { parse } from './_lib/merge.js';
 import { isDue, buildMessage, localParts, dueTasks, taskMessage, remindAtOf } from './_lib/reminder.js';
-import { dueSleep } from '../public/js/sleepcore.js';
+import { dueSleep, withShiftWakes } from '../public/js/sleepcore.js';
+import { isWork, wakeForShift } from '../public/js/workcore.js';
 
 // Викликається за розкладом (GitHub Actions кожні ~15 хв) з заголовком Authorization: Bearer CRON_SECRET.
 // Надсилає: щоденне нагадування про звички + нагадування про завдання з дзвіночком.
@@ -35,7 +36,8 @@ export default async function handler(req, res) {
 
     // 2) завдання з дзвіночком
     const sentTasks = Object.fromEntries(Object.entries(cfg.taskSent || {}).filter(([, v]) => String(v).startsWith(local.date)));
-    const tasks = dueTasks(await redis.hgetall(keys.tasks(uid)), local, sentTasks);
+    const tasksAll = await redis.hgetall(keys.tasks(uid));
+    const tasks = dueTasks(tasksAll, local, sentTasks);
     tasks.forEach((t) => { msgs.push(taskMessage(t)); sentTasks[t.id] = t.date + ' ' + remindAtOf(t); });
     next.taskSent = sentTasks;
 
@@ -44,7 +46,15 @@ export default async function handler(req, res) {
     if (sleepAll && sleepAll['s-cfg']) {
       const recs = Object.values(sleepAll).map(parse);
       const scfg = recs.find((r) => r.id === 's-cfg');
-      const days = Object.fromEntries(recs.filter((r) => r.kind === 'day' && !r.deleted).map((r) => [r.date, r]));
+      let days = Object.fromEntries(recs.filter((r) => r.kind === 'day' && !r.deleted).map((r) => [r.date, r]));
+      // робочі зміни сьогодні/вчора → ранній підйом
+      const places = Object.fromEntries(Object.values((await redis.hgetall(keys.places(uid))) || {}).map(parse).filter(Boolean).map((p) => [p.id, p]));
+      const wakes = {};
+      Object.values(tasksAll || {}).map(parse).filter((t) => t && !t.deleted && isWork(t)).forEach((t) => {
+        const w = wakeForShift(t, places[t.place]);
+        if (!wakes[t.date] || w < wakes[t.date]) wakes[t.date] = w;
+      });
+      days = withShiftWakes(scfg, days, wakes);
       const sleepSent = { ...(cfg.sleepSent || {}) };
       if (scfg && !scfg.deleted) {
         dueSleep(scfg, days, local, sleepSent, now).forEach((n) => {

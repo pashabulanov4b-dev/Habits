@@ -58,6 +58,9 @@ export function dueTasks(tasksAll, local, sent = {}) {
 
 export function taskMessage(t) {
   const range = t.time ? t.time + (t.endTime ? '–' + t.endTime : '') : '';
+  if (t.kind === 'shift') {
+    return { title: 'Через 10 хв виходити', body: `${t.title} · зміна ${range}`, tag: 'task-' + t.id, url: '/?tab=day' };
+  }
   return {
     title: t.title,
     body: range ? `Сьогодні о ${range}` : 'Нагадування з плану на сьогодні',

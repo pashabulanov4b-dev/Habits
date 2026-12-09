@@ -14,6 +14,7 @@ export const keys = {
   tasks: (uid) => `${P}u:${uid}:t`,
   journal: (uid) => `${P}u:${uid}:j`,
   sleep: (uid) => `${P}u:${uid}:s`,
+  places: (uid) => `${P}u:${uid}:p`,
   push: (uid) => `${P}u:${uid}:push`,
   pushUsers: `${P}push:users`
 };

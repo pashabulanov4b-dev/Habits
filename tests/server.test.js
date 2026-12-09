@@ -205,3 +205,40 @@ test('повторювані завдання: правило і копії', ()
   // нагадує тільки копія, не саме правило
   assert.deepEqual(dueTasks({ a: r, b: c }, at).map((t) => t.id), ['t-rule123r20261016']);
 });
+
+import { cleanPlace } from '../api/_lib/merge.js';
+import { shiftMinutes, paidMinutes, leaveAt, remindForShift, wakeForShift, summarize } from '../public/js/workcore.js';
+import { withShiftWakes } from '../public/js/sleepcore.js';
+
+test('робочі зміни: очищення, години, перерва, нічна зміна', () => {
+  const s = cleanTask({ id: 't-sh1234', kind: 'shift', place: 'p-kaffee', title: 'Kaffeesack', date: '2026-12-11', time: '09:00', endTime: '17:00' });
+  assert.deepEqual([s.kind, s.place, s.absence, s.endTime], ['shift', 'p-kaffee', '', '17:00']);
+  const night = cleanTask({ id: 't-sh9999', kind: 'shift', place: 'p-trink', date: '2026-12-11', time: '18:00', endTime: '01:00' });
+  assert.equal(night.endTime, '01:00');
+  assert.equal(cleanTask({ id: 't-x12345', date: '2026-12-11', time: '18:00', endTime: '01:00' }).endTime, ''); // звичайна справа — ні
+  assert.equal(cleanTask({ id: 't-sick1', kind: 'shift', date: '2026-12-08', absence: 'sick' }).absence, 'sick');
+  assert.equal(cleanTask({ id: 't-plain1', date: '2026-12-08', absence: 'sick', place: 'p-kaffee' }).place, '');
+  const p = { breakMin: 30, commute: 25 };
+  assert.equal(shiftMinutes(s), 480);
+  assert.equal(paidMinutes(s, p), 450);                       // 8 год − 30 хв
+  assert.equal(paidMinutes({ ...s, endTime: '13:00' }, p), 240); // 4 год — без перерви
+  assert.equal(paidMinutes({ ...s, time: '07:15', endTime: '18:00' }, p), 645 - 45); // > 9 год — 45 хв
+  assert.equal(shiftMinutes(night), 420);
+  assert.deepEqual([leaveAt(s, p), remindForShift(s, p), wakeForShift(s, p)], ['08:35', '08:25', '07:35']);
+  const pl = cleanPlace({ id: 'p-kaffee', name: 'Kaffeesack', color: '#E8C77A', commute: 25, weekly: 25 });
+  assert.deepEqual([pl.commute, pl.breakMin, pl.weekly], [25, 30, 25]);
+  assert.equal(cleanPlace({ id: 'bad' }), null);
+  const sum = summarize([s, { ...s, id: 't-2', date: '2026-12-12' }, { id: 't-3', kind: 'shift', absence: 'sick', date: '2026-12-10' }], { 'p-kaffee': p }, '2026-12-07', '2026-12-13');
+  assert.deepEqual([sum.total, sum.count, sum.sick], [900, 2, 1]);
+});
+
+test('рання зміна зсуває підйом у режимі сну, але не пізніший', () => {
+  const cfg = { active: true, start: '2026-12-01' }; // етап 2 — підйом 09:45
+  const d = withShiftWakes(cfg, {}, { '2026-12-11': '05:55', '2026-12-12': '10:30' });
+  assert.equal(d['2026-12-11'].shift, '05:55');
+  assert.equal(d['2026-12-12'], undefined);
+  const manual = withShiftWakes(cfg, { '2026-12-11': { date: '2026-12-11', shift: '06:30' } }, { '2026-12-11': '05:55' });
+  assert.equal(manual['2026-12-11'].shift, '06:30');
+  const c = cleanTask({ id: 't-sh1234', kind: 'shift', title: 'Kaffeesack', date: '2026-12-11', time: '09:00', endTime: '17:00', remind: true, remindAt: '08:25' });
+  assert.deepEqual([taskMessage(c).title, taskMessage(c).body], ['Через 10 хв виходити', 'Kaffeesack · зміна 09:00–17:00']);
+});
