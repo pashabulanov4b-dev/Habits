@@ -1686,8 +1686,11 @@ button, input, textarea, select { font-family: var(--sans); }
 .tl-row.now:not(.done) .tl-dot::before { box-shadow: 0 0 0 4px rgba(217,199,163,.18); }
 .tl-row.now .tl-time b { color: var(--sand); }
 .tl-row.done .tl-time, .tl-row.done .tl-time small { color: var(--faint); }
-/* справа без кінця — одна точка рівно навпроти середини картки (картка 66px: кнопка 44px + відступи) */
-.tl-row.pt .tl-time { padding-top: 25px; }
-.tl-row.pt .tl-dot::before { top: 27px; }
-.tl-row.pt .tl-dot .ln.up { height: 33px; }
-.tl-row.pt .tl-dot .ln.dn { top: 33px; }
+/* Схема, а не масштаб: усі картки справ і змін однакової висоти, усі паузи однакові */
+.tl-row.span > .task, .tl-row.span > .shift, .tl-row.pt > .task { min-height: 88px; box-sizing: border-box; }
+.tl-gap { height: 32px; }
+/* справа без кінця — одна точка навпроти середини картки (88px / 2 = 44) */
+.tl-row.pt .tl-time { padding-top: 36px; }
+.tl-row.pt .tl-dot::before { top: 38px; }
+.tl-row.pt .tl-dot .ln.up { height: 44px; }
+.tl-row.pt .tl-dot .ln.dn { top: 44px; }

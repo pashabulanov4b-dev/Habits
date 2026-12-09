@@ -814,7 +814,6 @@ function dayTimeline(date, timed, startI) {
     r.e = e;
   }
   const GAP_MIN = 15; // коротша перерва — не вільний час, лінія суцільна
-  const gapH = (min) => Math.round(Math.min(56, Math.max(16, 24 + 12 * Math.log2(min / 45))));
   let out = '';
   let prevEnd = null;
   rows.forEach((r, k) => {
@@ -823,7 +822,7 @@ function dayTimeline(date, timed, startI) {
     const next = rows[k + 1];
     const joinDn = next ? next.m - Math.max(prevEnd ?? r.e, r.e) < GAP_MIN : false;
     if (free != null && free >= GAP_MIN) {
-      out += `<div class="tl-gap" style="height:${gapH(free)}px" aria-hidden="true"><span></span><span class="tl-dot"><i class="ln full"></i></span></div>`;
+      out += `<div class="tl-gap" aria-hidden="true"><span></span><span class="tl-dot"><i class="ln full"></i></span></div>`;
     }
     const span = r.end && r.e > r.m;
     const line = `${k ? `<i class="ln up${joinUp ? ' j' : ''}"></i>` : ''}${span ? '<i class="seg"></i><i class="end"></i>' : ''}${next ? `<i class="ln dn${joinDn ? ' j' : ''}"></i>` : ''}`;
