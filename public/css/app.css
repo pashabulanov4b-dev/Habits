@@ -1664,3 +1664,7 @@ button, input, textarea, select { font-family: var(--sans); }
 .shift.compact::before { top: 12px; bottom: 12px; }
 .shift.compact .sh-time { background: none; color: var(--muted); padding: 0; font-size: 13px; }
 .tgroup .tgroup-h + .shift.compact, .tgroup .tgroup-h + .task.compact { border-top: 1px solid var(--line-2); }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px !important; word-break: break-all; color: var(--text) !important; user-select: all; -webkit-user-select: all; }
+.steps { margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14.5px; line-height: 1.45; color: var(--muted); }
+.steps b { color: var(--text); }
+.btn[disabled] { opacity: .5; }

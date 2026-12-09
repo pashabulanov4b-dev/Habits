@@ -445,6 +445,40 @@ function openTaskImportSheet() {
   });
 }
 
+// Конектор для Claude: секретна адреса, яку додають у claude.ai → Settings → Connectors
+async function connectorKey(opts = {}) {
+  const uid = await getUserId();
+  const r = await fetch('/api/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: uid, ...opts }) });
+  if (!r.ok) throw new Error('Сервер не відповів — перевір інтернет');
+  return (await r.json()).key;
+}
+async function openClaudeSheet() {
+  await syncNow({ onMerged: onServerMerge }).catch(() => {});
+  openSheet(`
+    <h2>Підключити Claude</h2>
+    <div class="amount-sub">Тоді в будь-якому чаті можна написати: «додай на пʼятницю о 18:30 Hausarzt, важливе» — і справа зʼявиться тут.</div>
+    <div class="set-group"><div class="set-row"><div class="l"><b>Адреса конектора</b><span class="mono" data-url>Створюю…</span></div></div></div>
+    <button class="btn primary block press" data-copy-url disabled>Скопіювати адресу</button>
+    <div class="gh">Як підключити</div>
+    <ol class="steps">
+      <li>Відкрий <b>claude.ai</b> у браузері → <b>Settings → Connectors</b>.</li>
+      <li>Натисни <b>Add custom connector</b>, назва — <b>Календар</b>, встав адресу → <b>Add</b>.</li>
+      <li>У чаті ввімкни конектор «Календар» (кнопка інструментів) і попроси щось додати.</li>
+    </ol>
+    <div class="amount-sub">Адреса — як ключ: не показуй її нікому. Якщо вона потрапила не туди, створи нову — стара перестане працювати.</div>
+    <button class="btn block ghost press" data-renew>Створити нову адресу</button>
+  `, async (sheet) => {
+    let url = '';
+    const show = (key) => { url = location.origin + '/api/mcp/' + key; sheet.querySelector('[data-url]').textContent = url; sheet.querySelector('[data-copy-url]').disabled = false; };
+    try { show(await connectorKey()); } catch (e) { sheet.querySelector('[data-url]').textContent = e.message; }
+    sheet.querySelector('[data-copy-url]').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(url); toast('Адресу скопійовано'); } catch (e) { toast('Не вдалося скопіювати — виділи адресу вручну'); }
+    });
+    sheet.querySelector('[data-renew]').addEventListener('click', async () => {
+      try { show(await connectorKey({ renew: true })); toast('Нова адреса готова — заміни її в Claude'); } catch (e) { toast(e.message); }
+    });
+  });
+}
 async function openSettings() {
   const lastBackup = await db.getMeta('lastBackup', null);
   const uid = await getUserId();
@@ -459,6 +493,10 @@ async function openSettings() {
     <div class="gh">Сон</div>
     <div class="set-group">
       <button class="set-row link" data-sleep-entry><div class="l"><b>Режим сну</b><span>${S.sleepCfg && S.sleepCfg.active ? 'Програма йде · тиждень ' + ((stageOn(S.sleepCfg, S.today) || { week: -1 }).week + 1) : '4 тижні, щоб засинати й вставати раніше'}</span></div>${I.right}</button>
+    </div>
+    <div class="gh">Claude</div>
+    <div class="set-group">
+      <button class="set-row link" data-claude><div class="l"><b>Підключити Claude</b><span>Щоб Claude сам додавав справи й зміни, коли попросиш</span></div>${I.right}</button>
     </div>
     <div class="gh">Дані</div>
     <div class="set-group">
@@ -508,6 +546,7 @@ async function openSettings() {
     });
     sheet.querySelector('[data-task-import]').addEventListener('click', () => { closeSheet(); setTimeout(openTaskImportSheet, 250); });
     sheet.querySelector('[data-sync-now]').addEventListener('click', () => syncNow({ onMerged: onServerMerge }));
+    sheet.querySelector('[data-claude]').addEventListener('click', () => { closeSheet(); setTimeout(openClaudeSheet, 250); });
     sheet.querySelector('[data-copy]').addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(uid); toast('Код скопійовано'); } catch (e) { toast('Не вдалося скопіювати'); }
     });

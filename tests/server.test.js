@@ -242,3 +242,30 @@ test('рання зміна зсуває підйом у режимі сну, а
   const c = cleanTask({ id: 't-sh1234', kind: 'shift', title: 'Kaffeesack', date: '2026-12-11', time: '09:00', endTime: '17:00', remind: true, remindAt: '08:25' });
   assert.deepEqual([taskMessage(c).title, taskMessage(c).body], ['Через 10 хв виходити', 'Kaffeesack · зміна 09:00–17:00']);
 });
+
+test('MCP: initialize, add_task, add_shift, list_schedule, update/delete', async () => {
+  const { makeMcp, serveMcp } = await import('../api/_lib/mcp.js');
+  const db = { t: {}, p: {} };
+  const sj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]));
+  const h = makeMcp({ tasks: async () => db.t, putTasks: async (u, w) => Object.assign(db.t, sj(w)), places: async () => db.p, putPlaces: async (u, w) => Object.assign(db.p, sj(w)) });
+  const uid = 'u-' + 'a'.repeat(32);
+  const init = await serveMcp({ method: 'POST', uid, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } } }, h);
+  assert.equal(init.json.result.protocolVersion, '2025-03-26');
+  assert.equal((await serveMcp({ method: 'POST', uid, body: { jsonrpc: '2.0', method: 'notifications/initialized' } }, h)).status, 202);
+  assert.equal((await serveMcp({ method: 'POST', uid: null, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } }, h)).status, 404);
+  const call = async (name, args) => (await serveMcp({ method: 'POST', uid, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } } }, h)).json.result;
+  const a = await call('add_task', { title: 'Hausarzt', date: '2026-12-11', time: '18:30', end_time: '19:00', remind_minutes_before: 30, important: true });
+  assert.equal(a.structuredContent.added.remind_at, '18:00');
+  const s = await call('add_shift', { dates: ['2026-12-12'], start: '09:00', end: '17:00', place: 'Kaffeesack' });
+  assert.equal(s.structuredContent.added[0].leave_at, '08:40');
+  assert.ok(db.p['p-kaffeesack']);
+  const bad = await call('add_task', { title: '', date: 'x' });
+  assert.equal(bad.isError, true);
+  const id = a.structuredContent.added.id;
+  await call('update_task', { id, done: true });
+  assert.equal(JSON.parse(db.t[id]).done, true);
+  await call('delete_task', { id });
+  const l = await call('list_schedule', { date: '2026-12-11', days: 2 });
+  assert.equal(l.structuredContent.days[0].items.length, 0);
+  assert.equal(l.structuredContent.days[1].items[0].type, 'shift');
+});

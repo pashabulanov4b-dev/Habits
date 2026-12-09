@@ -16,7 +16,9 @@ export const keys = {
   sleep: (uid) => `${P}u:${uid}:s`,
   places: (uid) => `${P}u:${uid}:p`,
   push: (uid) => `${P}u:${uid}:push`,
-  pushUsers: `${P}push:users`
+  pushUsers: `${P}push:users`,
+  mcp: (key) => `${P}mcp:${key}`,      // ключ конектора Claude → userId
+  mcpOf: (uid) => `${P}u:${uid}:mcpkey`
 };
 
 export function noDb(res) {
