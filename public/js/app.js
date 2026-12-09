@@ -752,7 +752,8 @@ function taskRow(t, i, { carried = false, compact = false, line = false } = {}) 
   const meta = carried && t.date !== addDays(S.today, -1) ? 'з ' + fmtShortDM.format(parseKey(t.date)) : '';
   const now = isNow(t);
   const rem = remindAtOf(t);
-  const sub = meta || (now ? 'Зараз · до ' + t.endTime : line && rem && !t.done ? 'Нагадаю о ' + rem : '');
+  const dur = line && t.time && t.endTime ? fmtDur(toMin(t.endTime) - toMin(t.time)).replace(/^0 год /, '') : '';
+  const sub = meta || (now ? 'Зараз · до ' + t.endTime : line ? [dur, rem && !t.done ? 'нагадаю о ' + rem : ''].filter(Boolean).join(' · ') : '');
   return `<div class="task${compact ? ' compact' : ' glass'}${t.important ? ' imp' : ''}${t.done ? ' done' : ''}${carried ? ' late' : ''}${now ? ' now' : ''}" data-task="${t.id}" style="--i:${i}">
     <button class="tcheck" data-act="task-toggle" data-id="${t.id}" aria-label="${t.done ? 'Зняти позначку' : 'Виконано'}: ${esc(t.title)}">${I.check}</button>
     <button class="tbody" data-act="task-edit" data-id="${t.id}" aria-label="Змінити: ${esc(t.title)}">
@@ -801,13 +802,36 @@ function dayTimeline(date, timed, startI) {
   const p = sleepPlan(date);
   const rec = S.sleepDays[date] || {};
   if (p) rows.push({ m: toMin(p.wake), html: `<div class="tl-plain${rec.wake ? ' done' : ''}"><b>Підйом</b><small>${rec.wake ? 'встав о ' + rec.wake : p.shift ? 'раніше через зміну' : 'за планом сну'}</small></div>`, cls: 'sleep' + (rec.wake ? ' done' : ''), time: p.wake });
-  for (const t of S.shifts.filter((x) => x.date === date && !x.absence)) rows.push({ m: toMin(t.time), html: shiftCard(t, { i: i }), cls: 'work', time: t.time });
+  for (const t of S.shifts.filter((x) => x.date === date && !x.absence)) rows.push({ m: toMin(t.time), html: shiftCard(t, { i: i }), cls: 'work', time: t.time, end: t.endTime });
   for (const t of timed) rows.push({ m: toMin(t.time), html: taskRow(t, 0, { line: true }), cls: (t.done ? ' done' : '') + (isNow(t) ? ' now' : '') + (t.important ? ' imp' : ''), time: t.time, end: t.endTime, t });
   if (p) rows.push({ m: bedAbsM(p.bed), html: `<div class="tl-plain"><b>Відбій</b><small>${p.shift ? 'рання зміна завтра' : fmtDur(sleepMinutes(p.bed, sleepPlan(addDays(date, 1))?.wake || p.wake)) + ' сну до підйому'}</small></div>`, cls: 'sleep', time: p.bed });
   rows.sort((a, b) => a.m - b.m);
   if (!rows.length) return '';
-  return `<div class="tsec tline">${rows.map((r, k) => `<div class="tl-row ${r.cls}${k === rows.length - 1 ? ' last' : ''}" style="--i:${i++}">
-      <span class="tl-time">${r.time}${r.end ? `<small>${r.end}</small>` : ''}</span><span class="tl-dot" aria-hidden="true"></span>${r.html}</div>`).join('')}</div>`;
+  // кінець кожного пункту в хвилинах (нічна зміна — через північ)
+  for (const r of rows) {
+    let e = r.end ? toMin(r.end) : r.m;
+    if (r.end && e <= r.m) e += 1440;
+    r.e = e;
+  }
+  const GAP_MIN = 15; // коротша перерва — не вільний час, лінія суцільна
+  const gapH = (min) => Math.round(Math.min(56, Math.max(16, 24 + 12 * Math.log2(min / 45))));
+  let out = '';
+  let prevEnd = null;
+  rows.forEach((r, k) => {
+    const free = prevEnd == null ? null : r.m - prevEnd;
+    const joinUp = free != null && free < GAP_MIN;
+    const next = rows[k + 1];
+    const joinDn = next ? next.m - Math.max(prevEnd ?? r.e, r.e) < GAP_MIN : false;
+    if (free != null && free >= GAP_MIN) {
+      out += `<div class="tl-gap" style="height:${gapH(free)}px" aria-hidden="true"><span></span><span class="tl-dot"><i class="ln full"></i></span></div>`;
+    }
+    const span = r.end && r.e > r.m;
+    const line = `${k ? `<i class="ln up${joinUp ? ' j' : ''}"></i>` : ''}${span ? '<i class="seg"></i><i class="end"></i>' : ''}${next ? `<i class="ln dn${joinDn ? ' j' : ''}"></i>` : ''}`;
+    out += `<div class="tl-row ${r.cls}${span ? ' span' : r.t ? ' pt' : ''}${k === rows.length - 1 ? ' last' : ''}" style="--i:${i++}">
+      <span class="tl-time"><b>${r.time}</b>${span ? `<small>${r.end}</small>` : ''}</span><span class="tl-dot" aria-hidden="true">${line}</span>${r.html}</div>`;
+    prevEnd = Math.max(prevEnd ?? r.e, r.e);
+  });
+  return `<div class="tsec tline">${out}</div>`;
 }
 function renderPlanDay(el) {
   const date = S.planDate;

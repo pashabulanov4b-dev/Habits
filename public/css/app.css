@@ -1175,11 +1175,8 @@ small.warn:empty { display: none; }
 .tl-dot::after { content: ""; position: absolute; left: 6px; top: 34px; bottom: 0; width: 2px; border-radius: 1px; background: var(--line); }
 .tl-row.last .tl-dot::after { display: none; }
 .tl-row.done .tl-time { color: var(--faint); }
-.tl-row.done .tl-dot::before { background: var(--ok); border-color: var(--ok); }
-.tl-row.imp:not(.done) .tl-dot::before { background: var(--imp); border-color: var(--imp); }
 .tl-row.imp:not(.done) .tm.soft { color: #FF8E84; }
 .tl-row.now .tl-time { color: var(--lime); }
-.tl-row.now .tl-dot::before { background: var(--lime); border-color: var(--lime); box-shadow: 0 0 0 4px rgba(217,199,163,.18); }
 
 /* календар місяця */
 .calcard { border-radius: 22px; }
@@ -1456,19 +1453,6 @@ button, input, textarea, select { font-family: var(--sans); }
 .sched-h span { font-size: 13px; font-weight: 600; color: var(--muted); }
 .tsec-h { font-size: 13px; font-weight: 700; color: var(--muted); padding: 2px 4px 0; }
 .tl-row { grid-template-columns: 48px 14px minmax(0, 1fr); column-gap: 10px; }
-.tl-time { text-align: left; padding-top: 13px; font-size: 13px; font-weight: 700; color: var(--muted); }
-.tl-time small { display: none; }
-.tl-dot::before { left: 1px; top: 16px; width: 12px; height: 12px; border-radius: 6px; border: 2px solid var(--sage); background: var(--bg); }
-.tl-dot::after { left: 6px; top: 0; bottom: 0; width: 2px; background: rgba(242,235,221,.1); z-index: -1; }
-.tl-row.last .tl-dot::after { display: block; bottom: auto; height: 16px; }
-.tl-row:first-child .tl-dot::after { top: 16px; }
-.tl-row.last:first-child .tl-dot::after { display: none; }
-.tl-row.sleep .tl-dot::before { border-color: var(--mist); }
-.tl-row.sleep.done .tl-dot::before { background: var(--mist); }
-.tl-row.work .tl-dot::before { border-color: var(--bronze); background: var(--bronze); }
-.tl-row.imp:not(.done) .tl-dot::before { border-color: var(--text); background: var(--bg); }
-.tl-row.done .tl-dot::before { background: var(--sage); border-color: var(--sage); }
-.tl-row.now .tl-dot::before { background: var(--sand); border-color: var(--sand); box-shadow: 0 0 0 4px rgba(217,199,163,.18); }
 .tl-row.now .tl-time { color: var(--sand); }
 .tl-row.done .tl-time { color: var(--faint); }
 .tl-plain { padding: 10px 0; margin-bottom: 8px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -1668,3 +1652,42 @@ button, input, textarea, select { font-family: var(--sans); }
 .steps { margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14.5px; line-height: 1.45; color: var(--muted); }
 .steps b { color: var(--text); }
 .btn[disabled] { opacity: .5; }
+
+/* ===== Шкала дня: справа — відрізок між точкою початку й кінця, вільний час — пунктир =====
+   Сітка: 48px час · 14px лінія · картка. Центр точки початку — 22px від верху рядка,
+   центр точки кінця — 30px від низу (8px відступ під карткою + 22px). Час стоїть рівно навпроти точок. */
+.tline { display: flex; flex-direction: column; }
+.tl-gap { display: grid; grid-template-columns: 48px 14px minmax(0, 1fr); column-gap: 10px; }
+.tl-time { display: flex; flex-direction: column; justify-content: space-between; text-align: left; padding: 14px 0 22px; font-size: 13px; font-weight: 700; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-time b { font-weight: 700; }
+.tl-time small { display: block; font-size: 13px; font-weight: 700; line-height: 16px; color: var(--faint); }
+.tl-dot { position: relative; --dc: var(--sage); --df: var(--bg); --seg: #526453; }
+.tl-dot::after { display: none !important; }
+.tl-dot::before { left: 1px; top: 16px; width: 12px; height: 12px; border-radius: 6px; border: 2px solid var(--dc); background: var(--df); box-sizing: border-box; z-index: 2; }
+.tl-dot i { position: absolute; display: block; }
+.tl-dot .end { left: 1px; bottom: 24px; width: 12px; height: 12px; border-radius: 6px; border: 2px solid var(--dc); background: var(--df); box-sizing: border-box; z-index: 2; }
+.tl-dot .seg { left: 6px; top: 22px; bottom: 30px; width: 2px; border-radius: 1px; background: var(--seg); z-index: 1; }
+.tl-dot .ln { left: 6px; width: 0; border-left: 2px dashed rgba(242,235,221,.18); }
+.tl-dot .ln.j { border-left-style: solid; border-left-color: rgba(242,235,221,.1); }
+.tl-dot .ln.up { top: 0; height: 22px; }
+.tl-dot .ln.dn { top: 22px; bottom: 0; }
+.tl-row.span .tl-dot .ln.dn { top: auto; height: 30px; }
+.tl-dot .ln.full { top: 0; bottom: 0; }
+.tl-gap .tl-dot::before { display: none; }
+.tl-row.span > .task, .tl-row.span > .shift { min-height: 68px; }
+.tl-plain { padding: 12px 0 10px; }
+/* стани точок */
+.tl-row.sleep .tl-dot { --dc: var(--mist); }
+.tl-row.sleep.done .tl-dot { --df: var(--mist); }
+.tl-row.work .tl-dot { --dc: var(--bronze); --df: var(--bronze); --seg: #665436; }
+.tl-row.done .tl-dot { --df: var(--sage); }
+.tl-row.imp:not(.done) .tl-dot { --dc: var(--text); }
+.tl-row.now:not(.done) .tl-dot { --dc: var(--sand); --df: var(--sand); --seg: #7C745F; }
+.tl-row.now:not(.done) .tl-dot::before { box-shadow: 0 0 0 4px rgba(217,199,163,.18); }
+.tl-row.now .tl-time b { color: var(--sand); }
+.tl-row.done .tl-time, .tl-row.done .tl-time small { color: var(--faint); }
+/* справа без кінця — одна точка рівно навпроти середини картки (картка 66px: кнопка 44px + відступи) */
+.tl-row.pt .tl-time { padding-top: 25px; }
+.tl-row.pt .tl-dot::before { top: 27px; }
+.tl-row.pt .tl-dot .ln.up { height: 33px; }
+.tl-row.pt .tl-dot .ln.dn { top: 33px; }
