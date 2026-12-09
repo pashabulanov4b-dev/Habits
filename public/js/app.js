@@ -581,11 +581,20 @@ const remindAtOf = (t) => (!t.remind ? '' : t.remindAt || (t.time ? minusMin(t.t
 const nowHM = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const isNow = (t) => t.date === S.today && t.time && t.endTime && !t.done && nowHM() >= t.time && nowHM() < t.endTime;
 const byTime = (a, b) => ((a.time || '99') < (b.time || '99') ? -1 : (a.time || '99') > (b.time || '99') ? 1 : a.order - b.order);
+// Лінії під числом дня: зміна (колір місця) і справи (салатова — є справи, помаранчева — прострочені,
+// сіра — усе зроблено, червона — важливе). Замість крапок.
+function dayLines(d, st = dayState(d)) {
+  const sh = shiftsOn(d);
+  const segs = [];
+  if (sh.length) segs.push(`<i style="--pc:${shiftColor(sh[0])}"></i>`);
+  if (st) segs.push(`<i class="t ${st.cls}"></i>`);
+  return segs.length ? `<span class="dl${segs.length > 1 ? ' two' : ''}">${segs.join('')}</span>` : '';
+}
 function dayState(d) {
   const l = tasksOn(d);
   if (!l.length) return null;
   const open = l.filter((t) => !t.done).length;
-  // важливе (Appointment, подія) — червона крапка; минулі виконані важливі вже не горять
+  // важливе (Appointment, подія) — червона лінія; минулі виконані важливі вже не горять
   const imp = l.some((t) => t.important && (!t.done || d >= S.today));
   return { total: l.length, open, imp, cls: imp ? 'imp' : !open ? 'done' : d < S.today ? 'late' : 'open' };
 }
@@ -723,7 +732,7 @@ function renderPlanDay(el) {
     const d = addDays(start, i);
     const st = dayState(d);
     strip.push(`<button class="pday${d === date ? ' sel' : ''}${d === S.today ? ' today' : ''}" data-act="plan-day" data-date="${d}" aria-label="${esc(fmtLong.format(parseKey(d)))}${st ? ', завдань: ' + st.total : ''}">
-      <span class="wd">${WD_SHORT[parseKey(d).getDay()]}</span><span class="dn">${parseKey(d).getDate()}</span><i class="dot ${st ? st.cls : ''}"></i>${shiftsOn(d).length ? `<i class="pshift" style="--pc:${shiftColor(shiftsOn(d)[0])}"></i>` : ''}</button>`);
+      <span class="wd">${WD_SHORT[parseKey(d).getDay()]}</span><span class="dn">${parseKey(d).getDate()}</span>${dayLines(d, st)}</button>`);
   }
   const list = tasksOn(date);
   const carried = date === S.today ? carriedTasks() : [];
@@ -795,10 +804,8 @@ function calCardHTML(sel = null) {
     const d = keyOf(new Date(first.getFullYear(), first.getMonth(), n));
     const st = dayState(d);
     if (st) { busy++; total += st.total; }
-    const base = st ? (!st.open ? 'done' : d < S.today ? 'late' : 'open') : '';
-    const dots = st ? Array.from({ length: Math.min(3, st.total) }, (_, k) => `<i class="${k === 0 && st.imp ? 'imp' : base}"></i>`).join('') : '';
     cells.push(`<button class="ccell${st ? ' has' : ''}${st && st.imp ? ' imp' : ''}${d === S.today ? ' today' : ''}${d < S.today ? ' past' : ''}${d === sel ? ' sel' : ''}" data-act="plan-open" data-date="${d}" aria-label="${esc(fmtLong.format(parseKey(d)))}${st ? ', завдань: ' + st.total : ', вільно'}">
-      <span>${n}</span><span class="cdots">${dots}</span>${shiftsOn(d).length ? `<i class="cshift" style="--pc:${shiftColor(shiftsOn(d)[0])}"></i>` : ''}</button>`);
+      <span>${n}</span>${dayLines(d, st)}</button>`);
   }
   const monthName = cap(new Intl.DateTimeFormat('uk', { month: 'long' }).format(first));
   return `<div class="calcard glass">
@@ -1173,7 +1180,7 @@ const ICROSS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 
 const IPALM = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9M12 9c-2-3-6-3-8-1 3 0 5 1 8 1zm0 0c2-3 6-3 8-1-3 0-5 1-8 1zm0 0c-1-3-4-5-7-5 2 1 5 3 7 5zm0 0c1-3 4-5 7-5-2 1-5 3-7 5z"/></svg>';
 const ISTAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>';
 const ABS_ICON = { sick: ICROSS, vacation: IPALM, holiday: ISTAR };
-const ABS_COLOR = { sick: '#FF6B6B', vacation: '#6FE3D3', holiday: '#B8B4FF' };
+const ABS_COLOR = { sick: '#8A93A6', vacation: '#6FE3D3', holiday: '#B8B4FF' };
 const placeList = () => Object.values(S.places).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
 const placeOf = (t) => S.places[t.place] || null;
 const shiftColor = (t) => (t.absence ? ABS_COLOR[t.absence] || '#B8B4FF' : (placeOf(t) || {}).color || '#E8C77A');

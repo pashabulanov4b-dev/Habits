@@ -1342,3 +1342,16 @@ small.warn:empty { display: none; }
 .sheet::after { content: ""; display: block; flex: 0 0 auto; height: calc(var(--safe-bottom) + 6px); }
 @media (min-width: 768px) { .sheet { max-height: min(88vh, 860px); } .sheet::after { height: 10px; } }
 .sl-note b.nw { white-space: nowrap; }
+
+/* ===== Лінії під днями замість крапок ===== */
+.pday .dot, .pday .pshift, .ccell .cdots, .ccell .cshift { display: none; }
+.dl { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; justify-content: center; gap: 3px; pointer-events: none; }
+.dl i { width: 22px; height: 3px; border-radius: 2px; background: var(--pc, rgba(242,244,247,.35)); }
+.dl.two i { width: 11px; }
+.dl i.t.open { background: var(--lime); }
+.dl i.t.late { background: #F5B86A; }
+.dl i.t.done { background: rgba(242,244,247,.3); }
+.dl i.t.imp { background: var(--imp); }
+.ccell .dl { bottom: 5px; }
+.pday.sel .dl i:not(.imp), .ccell.sel .dl i:not(.imp) { background: #0B0C10; }
+.pday.sel .dl i.t.done, .ccell.sel .dl i.t.done { opacity: .35; }

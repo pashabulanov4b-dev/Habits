@@ -20,7 +20,7 @@ const SLIDES = [
       <div class="in-ring"><svg viewBox="0 0 120 120"><circle class="t" cx="60" cy="60" r="52"/><circle class="v" cx="60" cy="60" r="52" pathLength="100"/></svg><b>86%</b></div>
       <b class="in-spark s1"></b><b class="in-spark s2"></b><b class="in-spark s3"></b>
     </div>` },
-  { t: 'План на будь-який день', d: 'Справи з часом «14:20–18:00», нагадування, повтори щотижня. Важливі дні — Appointment, іспит — світяться червоною крапкою.', art: `
+  { t: 'План на будь-який день', d: 'Справи з часом «14:20–18:00», нагадування, повтори щотижня. Важливі дні — Appointment, іспит — позначені червоною лінією.', art: `
     <div class="in-plan">
       <div class="in-strip">${[['Пт', 16, 'open'], ['Сб', 17, 'imp'], ['Нд', 18, ''], ['Пн', 19, 'open'], ['Вт', 20, 'imp'], ['Ср', 21, 'open']].map(([w, n, c], i) => `<span class="${i === 0 ? 'sel' : ''}" style="--d:${i * 60}ms"><small>${w}</small><b>${n}</b><i class="${c}"></i></span>`).join('')}</div>
       <div class="in-task t1"><i class="bx"></i><span><b><em class="imp"></em>Термін у Jobcenter</b><small>${BELL}Нагадаю о 08:30</small></span><em class="tm">09:30</em></div>
