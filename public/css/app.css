@@ -1706,3 +1706,9 @@ button, input, textarea, select { font-family: var(--sans); }
 /* пунктир із чіткими рисками 4px / 4px, навіть на короткій паузі */
 .tl-dot .ln { width: 2px; border-left: 0; background: repeating-linear-gradient(to bottom, rgba(242,235,221,.28) 0 4px, transparent 4px 8px); }
 .tl-dot .ln.j { background: rgba(242,235,221,.1); }
+
+/* Справа: тап — опис, затискання — редагування */
+.tbody { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; transition: transform .25s ease; }
+.tbody.holding { transform: scale(.97); transition: transform .45s ease; }
+.task-info-note { font-size: 15px; color: var(--text); white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { .tbody, .tbody.holding { transition: none; transform: none; } }

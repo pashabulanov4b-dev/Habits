@@ -756,7 +756,7 @@ function taskRow(t, i, { carried = false, compact = false, line = false } = {}) 
   const sub = meta || (now ? 'Зараз · до ' + t.endTime : line ? [dur, rem && !t.done ? 'нагадаю о ' + rem : ''].filter(Boolean).join(' · ') : '');
   return `<div class="task${compact ? ' compact' : ' glass'}${t.important ? ' imp' : ''}${t.done ? ' done' : ''}${carried ? ' late' : ''}${now ? ' now' : ''}" data-task="${t.id}" style="--i:${i}">
     <button class="tcheck" data-act="task-toggle" data-id="${t.id}" aria-label="${t.done ? 'Зняти позначку' : 'Виконано'}: ${esc(t.title)}">${I.check}</button>
-    <button class="tbody" data-act="task-edit" data-id="${t.id}" aria-label="Змінити: ${esc(t.title)}">
+    <button class="tbody" data-act="task-open" data-id="${t.id}" aria-label="${esc(t.title)}. Затисни, щоб змінити">
       <span class="tt">${t.important ? '<i class="impdot" aria-label="Важливе"></i>' : ''}${esc(t.title)}${t.rule ? `<i class="trep" aria-label="Повторюється">${IREPEAT}</i>` : ''}</span>${sub ? `<span class="tm${meta ? '' : ' soft'}">${esc(sub)}</span>` : ''}
       ${noteLine(t, compact)}
     </button>
@@ -2238,9 +2238,10 @@ views.addEventListener('click', async (e) => {
   } else if (act === 'shift-add') {
     await ensurePlaces();
     openWorkShiftSheet(null, S.planDate >= S.today ? S.planDate : S.today);
-  } else if (act === 'task-edit') {
+  } else if (act === 'task-open') {
+    if (Date.now() - holdFiredAt < 700) return; // щойно спрацювало довге натискання — це не тап
     const task = S.tasks.find((x) => x.id === t.dataset.id);
-    if (task) openTaskSheet(task);
+    if (task) openTaskInfoSheet(task);
   } else if (act === 'sleep-step') {
     const hb = habitById(t.dataset.id);
     if (!hb) return;
@@ -2278,6 +2279,67 @@ views.addEventListener('click', async (e) => {
     t.closest('.install').remove();
   }
 });
+
+/* ===== Справа: тап — опис, довге натискання — редагування ===== */
+const HOLD_MS = 450;
+let hold = null;
+let holdFiredAt = 0;
+function cancelHold() {
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  hold.el.classList.remove('holding');
+  hold = null;
+}
+views.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('.tbody[data-act="task-open"]');
+  if (!el || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  cancelHold();
+  const id = el.dataset.id;
+  el.classList.add('holding');
+  hold = { el, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+    const task = S.tasks.find((x) => x.id === id);
+    cancelHold();
+    if (!task) return;
+    holdFiredAt = Date.now();
+    try { navigator.vibrate?.(12); } catch (err) { /* ок */ }
+    openTaskSheet(task);
+  }, HOLD_MS) };
+});
+views.addEventListener('pointermove', (e) => {
+  if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) cancelHold(); // це прокрутка або свайп
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => views.addEventListener(ev, cancelHold));
+// без системного меню «Копіювати / Поділитися» при затисканні
+views.addEventListener('contextmenu', (e) => { if (e.target.closest('.tbody[data-act="task-open"]')) e.preventDefault(); });
+
+function openTaskInfoSheet(t) {
+  const when = [relDay(t.date), timeRange(t)].filter(Boolean).join(' · ');
+  const rem = remindAtOf(t);
+  const rows = [
+    rem ? `<div class="set-row"><div class="l"><b>${IBELL}Нагадування</b></div><span class="v">${esc(rem)}</span></div>` : '',
+    t.rule ? `<div class="set-row"><div class="l"><b>${IREPEAT}Повторюється</b></div></div>` : '',
+  ].join('');
+  openSheet(`
+    <h2>${t.important ? '<i class="impdot" aria-label="Важливе"></i>' : ''}${esc(t.title)}</h2>
+    <div class="amount-sub">${esc(when)} · <b class="${t.done ? 'ok' : ''}">${t.done ? 'Виконано' : 'Ще не виконано'}</b></div>
+    ${rows ? `<div class="set-group">${rows}</div>` : ''}
+    ${t.note ? `<div class="habit-note-box task-info-note">${INOTE}<span>${esc(t.note)}</span></div>` : ''}
+    ${t.doneNote ? `<div class="field"><label>Як пройшло</label><button type="button" class="note-item glass" data-result><span>${esc(t.doneNote)}</span></button></div>` : ''}
+    <div class="stack-actions">
+      <button class="btn primary block press" data-toggle>${t.done ? 'Зняти позначку' : 'Виконано'}</button>
+      <button class="btn block glass press" data-edit>Змінити</button>
+    </div>
+    <div class="hint">Затисни справу в списку, щоб одразу змінити її</div>
+  `, (sheet) => {
+    sheet.querySelector('[data-edit]').addEventListener('click', () => { closeSheet(); setTimeout(() => openTaskSheet(t), 250); });
+    sheet.querySelector('[data-result]')?.addEventListener('click', () => { closeSheet(); setTimeout(() => openTaskNoteSheet(t), 250); });
+    sheet.querySelector('[data-toggle]').addEventListener('click', (e) => {
+      closeSheet();
+      const rowBtn = currentView()?.querySelector(`.tcheck[data-id="${t.id}"]`);
+      toggleTask(t.id, rowBtn || e.currentTarget);
+    });
+  });
+}
 
 /* ===== Свайпи вбік =====
    по смужці тижня — сусідній тиждень, по календарю — сусідній місяць, деінде — сусідня вкладка.
