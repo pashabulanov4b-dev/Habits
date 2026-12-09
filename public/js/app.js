@@ -762,7 +762,7 @@ function renderPlanDay(el) {
       ${timeline(timed)}
       ${section(timed.length ? (date === S.today ? 'Будь-коли сьогодні' : 'Будь-коли') : carried.length ? relDay(date) : '', any)}
     </div>
-    ${total || shiftsOn(date).length ? '' : `<div class="empty glass">${ISUN}<h2>${date < S.today ? 'Нічого не було' : 'Вільний день'}</h2><p>${date < S.today ? 'На цей день справ не планувалось.' : 'На цей день ще нічого не заплановано. Додай завдання знизу.'}</p></div>`}
+    ${total || shiftsOn(date).length ? '' : `<div class="empty glass">${ISUN}<h2>${date < S.today ? 'Нічого не було' : 'Вільний день'}</h2><p>${date < S.today ? 'На цей день справ не планувалось.' : 'На цей день ще нічого не заплановано. Натисни «+» унизу.'}</p></div>`}
     </div>
     <div class="col side-only sticky">${calCardHTML(date)}${nextCardHTML()}</div>
     </div>`;
@@ -849,16 +849,21 @@ function renderPlanCal(el) {
 
 // Поле «Додати…» над меню
 const planBar = document.createElement('button');
-planBar.className = 'planbar';
-planBar.innerHTML = '<span data-l>Додати завдання…</span><i>' + I.plus + '</i>';
+planBar.className = 'planbar fab';
+planBar.innerHTML = '<i>' + I.plus + '</i>';
 document.getElementById('app').appendChild(planBar);
-planBar.addEventListener('click', () => openTaskSheet(null, S.tab !== 'sleep' && S.planDate >= S.today ? S.planDate : S.today));
+// День — справа на обраний день; Календар — на обраний майбутній день або одразу з вибором дати наперед
+planBar.addEventListener('click', () => {
+  const d = S.planDate >= S.today ? S.planDate : S.today;
+  if (S.tab === 'cal') openTaskSheet(null, d, { pickDate: d === S.today });
+  else openTaskSheet(null, d);
+});
 function updatePlanBar() {
   const d = S.tab !== 'sleep' ? S.planDate : null;
-  planBar.querySelector('[data-l]').textContent = d && d >= S.today ? `Додати ${onDay(d)}…` : 'Додати завдання…';
+  planBar.setAttribute('aria-label', d && d >= S.today ? `Додати ${onDay(d)}` : 'Додати завдання');
 }
 
-function openTaskSheet(task = null, date = S.today) {
+function openTaskSheet(task = null, date = S.today, opts = {}) {
   let sel = task ? task.date : (date < S.today ? S.today : date);
   let time = task ? task.time || '' : '';
   let endTime = task ? task.endTime || '' : '';
@@ -1054,7 +1059,8 @@ function openTaskSheet(task = null, date = S.today) {
     sheet.addEventListener('input', onTime);
     sheet.addEventListener('change', onTime);
     paint();
-    if (!task) setTimeout(() => title.focus(), 350);
+    if (opts.pickDate) sheet.querySelector('[data-cal]').hidden = false;
+    if (!task && !opts.pickDate) setTimeout(() => title.focus(), 350);
     title.addEventListener('keydown', (e) => { if (e.key === 'Enter') sheet.querySelector('[data-save]').click(); });
 
     sheet.querySelector('[data-save]').addEventListener('click', async () => {

@@ -1355,3 +1355,15 @@ small.warn:empty { display: none; }
 .ccell .dl { bottom: 5px; }
 .pday.sel .dl i:not(.imp), .ccell.sel .dl i:not(.imp) { background: #0B0C10; }
 .pday.sel .dl i.t.done, .ccell.sel .dl i.t.done { opacity: .35; }
+
+/* ===== Кнопка «+» замість довгого поля ===== */
+.planbar.fab { left: auto; right: var(--side); width: 58px; height: 58px; padding: 0; border-radius: 20px; justify-content: center;
+  background: var(--lime); border: 0; box-shadow: 0 10px 28px rgba(212,245,122,.28), 0 6px 18px rgba(0,0,0,.45);
+  -webkit-backdrop-filter: none; backdrop-filter: none; }
+.planbar.fab i { width: auto; height: auto; background: none; box-shadow: none; border-radius: 0; }
+.planbar.fab i svg { width: 26px; height: 26px; stroke-width: 2.6; }
+.planbar.fab:active { transform: scale(.92); }
+@media (min-width: 768px) { .planbar.fab { width: 60px; right: var(--gx); bottom: var(--gx); } }
+/* Без довгого поля внизу потрібно менше місця */
+.view:not([data-view="sleep"])::after { height: calc(var(--safe-bottom) + 170px); }
+@media (min-width: 768px) { .view:not([data-view="sleep"])::after { height: 110px; } }
