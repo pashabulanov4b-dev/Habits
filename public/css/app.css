@@ -1324,3 +1324,21 @@ small.warn:empty { display: none; }
 .sheet [data-work] { display: flex; flex-direction: column; }
 .sheet [data-work][hidden] { display: none; }
 .sheet [data-work] .ws-time { margin-top: 8px; }
+
+/* ===== Прокрутка на iPhone =====
+   Safari не враховує нижній padding у прокручуваних flex-контейнерах: низ екрана ховався під панеллю
+   й меню, а короткі екрани (Календар) не прокручувались і пружинили назад. Відступ знизу — справжній
+   елемент (::after), тож його бачать усі браузери. */
+.view { padding-bottom: 0; }
+.view:not([data-view="sleep"]) { padding-bottom: 0; }
+.view::after { content: ""; display: block; flex: 0 0 auto; width: 1px; height: calc(var(--safe-bottom) + 104px); }
+.view:not([data-view="sleep"])::after { height: calc(var(--safe-bottom) + 184px); }
+@media (max-width: 767px) { .view:not([data-view="sleep"]) { padding-bottom: 0; } }
+@media (min-width: 768px) { .view::after { height: 48px; } .view:not([data-view="sleep"])::after { height: 160px; } }
+
+/* Вікна: рядки не стискаються (інакше кнопка внизу обрізалась), прокрутка не тягне сторінку під вікном */
+.sheet { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; max-height: calc(100% - var(--safe-top) - 12px); padding-bottom: 0; }
+.sheet > * { flex-shrink: 0; }
+.sheet::after { content: ""; display: block; flex: 0 0 auto; height: calc(var(--safe-bottom) + 6px); }
+@media (min-width: 768px) { .sheet { max-height: min(88vh, 860px); } .sheet::after { height: 10px; } }
+.sl-note b.nw { white-space: nowrap; }

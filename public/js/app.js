@@ -1493,6 +1493,27 @@ function openPlaceSheet(place) {
 }
 
 // Імпорт графіка: { kind: "shifts", shifts: [{ date, start, end, place }, { date, absence: "sick" }] }
+// Графік Павла на грудень 2026 (Dienstplan Kaffeesack) — додається один раз; видалене не повертається
+const SEED_DEC_2026 = [
+  ['2026-12-07', '09:55', '17:45'], ['2026-12-08', 'sick'], ['2026-12-09', 'sick'], ['2026-12-10', 'sick'],
+  ['2026-12-11', '09:00', '17:00'], ['2026-12-12', '09:00', '17:00'], ['2026-12-15', '09:00', '18:00'],
+  ['2026-12-18', '09:00', '18:00'], ['2026-12-19', '09:00', '17:00'], ['2026-12-21', '07:15', '18:00'],
+  ['2026-12-22', '09:00', '18:00'], ['2026-12-25', 'holiday', '1. Weihnachtstag'], ['2026-12-26', 'holiday', '2. Weihnachtstag'],
+];
+async function seedShifts() {
+  try { if (localStorage.getItem('seedShiftsDec2026')) return; } catch (e) { return; }
+  if (!S.tasks.length && !S.shifts.length) return; // чистий новий застосунок — не підкидаємо чужий графік
+  await ensurePlaces();
+  const kaffee = findPlaceByName('Kaffeesack');
+  const list = SEED_DEC_2026.map(([date, a, b]) => (a === 'sick' || a === 'holiday')
+    ? { date, absence: a, note: b || '' }
+    : { date, place: 'Kaffeesack', start: a, end: b })
+    .filter((it) => !S.taskIds.has(shiftId(it.date, it.absence || (kaffee ? kaffee.id : ''))));
+  if (list.length) await importShifts(list);
+  try { localStorage.setItem('seedShiftsDec2026', '1'); } catch (e) { /* ок */ }
+  if (list.length) rerender();
+}
+
 async function importShifts(list) {
   await ensurePlaces();
   const TIME = /^([01]\d|2[0-3]):[0-5]\d$/, DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1779,7 +1800,7 @@ function sleepChartHTML() {
     return { d, plan: p ? toMin(p.wake) : null, act: isTime(w) ? toMin(w) : null };
   });
   const vals = pts.flatMap((x) => [x.plan, x.act]).filter((x) => x != null);
-  if (!pts.some((x) => x.act != null)) return `<div class="sc-empty">Тут зʼявиться графік, щойно почнеш відмічати «Підйом вчасно».</div>`;
+  if (!pts.some((x) => x.act != null)) return `<div class="sc-empty">Тут зʼявиться графік, щойно запишеш, о котрій встав.</div>`;
   let lo = Math.min(...vals) - 30, hi = Math.max(...vals) + 30;
   lo = Math.floor(lo / 60) * 60; hi = Math.ceil(hi / 60) * 60;
   const W = 320, H = 150, L = 38, R = 8, T = 10, B = 22;
@@ -1828,7 +1849,7 @@ function renderSleep(el) {
     let asked = '';
     try { asked = localStorage.getItem('sleepRepeatAsked') || ''; } catch (e) { /* ок */ }
     if (n < 5 && asked !== String(st.week)) {
-      note = `<div class="sl-note glass"><span>Вчасно минулого тижня: <b>${n} з 7</b></span>
+      note = `<div class="sl-note glass"><span>Вчасно минулого тижня: <b class="nw">${n} з 7</b></span>
         <button class="sl-note-btn press" data-act="sleep-repeat">Повторити</button>
         <button class="sl-note-x" data-act="sleep-norepeat" data-w="${st.week}" aria-label="Ні, далі">${I.x}</button></div>`;
     }
@@ -2214,6 +2235,8 @@ async function start() {
   showTab(tabOf(new URLSearchParams(location.search).get('tab')));
   turnOffHabitReminder();
   initSync(onServerMerge);
+  // свій графік — після першої синхронізації, щоб не дублювати зміни з іншого пристрою
+  setTimeout(() => { seedShifts().catch(() => {}); }, 2500);
   maybeShowIntro();
 }
 start();
