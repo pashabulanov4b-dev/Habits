@@ -1,12 +1,13 @@
 // Service worker: застосунок відкривається без інтернету + приймає push-сповіщення.
 // Після зміни списку файлів збільш VERSION.
-const VERSION = 'v33';
+const VERSION = 'v34';
 const CACHE = 'habits-' + VERSION;
 const SHELL = [
   '/',
   '/index.html',
   '/css/app.css',
   '/css/intro.css',
+  '/fonts/manrope.woff',
   '/js/app.js',
   '/js/db.js',
   '/js/sync.js',

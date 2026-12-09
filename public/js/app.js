@@ -165,6 +165,7 @@ const tabOf = (t) => (TABS.includes(t) ? t : 'day');
 function showTab(tab, { animate = true, dir = 0 } = {}) {
   S.tab = tab;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  document.getElementById('app').dataset.tab = tab;
   moveIndicator();
   planBar.classList.toggle('show', tab !== 'sleep');
   const old = views.querySelector('.view:not(.leave)');
@@ -263,11 +264,11 @@ function openSheet(html, onMount) {
   closeSheet(true);
   const wrap = document.createElement('div');
   wrap.className = 'sheet-wrap';
-  wrap.innerHTML = `<div class="sheet-backdrop" data-close></div><div class="sheet" role="dialog" aria-modal="true"><div class="grabber"></div>${html}</div>`;
+  wrap.innerHTML = `<div class="sheet-backdrop" data-close></div><div class="sheet" role="dialog" aria-modal="true"><div class="grabber"></div><button type="button" class="sheet-x press" data-close aria-label="Закрити">${I.x}</button>${html}</div>`;
   sheetRoot.appendChild(wrap);
   wrap.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeSheet(); });
   if (onMount) onMount(wrap.querySelector('.sheet'));
-  M.cascade(wrap.querySelectorAll('.sheet > :not(.grabber):not([hidden])'), { y: 14, step: 22, start: 70 });
+  M.cascade(wrap.querySelectorAll('.sheet > :not(.grabber):not(.sheet-x):not([hidden])'), { y: 14, step: 22, start: 70 });
   return wrap;
 }
 function closeSheet(instant = false) {
@@ -724,6 +725,51 @@ function taskRow(t, i, { carried = false, compact = false, line = false } = {}) 
   </div>`;
 }
 
+// Що далі сьогодні: вихід на зміну, справа з часом, відбій — найближче за часом
+function nextEvent() {
+  const now = toMin(nowHM());
+  const ev = [];
+  for (const t of S.shifts.filter((x) => x.date === S.today && !x.absence)) {
+    const p = placeOf(t), lv = leaveAt(t, p);
+    if (toMin(lv) > now) ev.push({ at: lv, title: 'Вихід на роботу', sub: `${lv} · ${t.title} о ${t.time}` });
+    else if (toMin(t.time) > now) ev.push({ at: t.time, title: t.title, sub: `зміна ${t.time}–${t.endTime}` });
+  }
+  for (const t of tasksOn(S.today).filter((x) => x.time && !x.done && toMin(x.time) > now)) ev.push({ at: t.time, title: t.title, sub: timeRange(t) + (t.important ? ' · важливе' : '') });
+  const p = sleepPlan();
+  if (p && bedAbsM(p.bed) > now) ev.push({ at: p.bed, abs: bedAbsM(p.bed), title: 'Відбій', sub: `${p.bed} · план сну` });
+  ev.forEach((e) => { e.m = e.abs || toMin(e.at); });
+  ev.sort((a, b) => a.m - b.m);
+  const e = ev[0];
+  if (!e) return null;
+  const left = e.m - now;
+  e.left = left < 60 ? `через ${left} хв` : `через ${Math.floor(left / 60)} год${left % 60 ? ' ' + (left % 60) + ' хв' : ''}`;
+  e.pct = Math.max(4, Math.min(100, Math.round(100 - left / Math.max(left, 180) * 100)));
+  return e;
+}
+function nextHeroHTML() {
+  const e = nextEvent();
+  if (!e) return '';
+  return `<div class="hero shine">
+    <div class="hero-top"><span><i class="hero-dot"></i>Далі</span><em>${esc(e.left)}</em></div>
+    <div class="hero-mid"><b>${esc(e.title)}</b><small>${esc(e.sub)}</small></div>
+    <div class="hero-bar"><i style="width:${e.pct}%"></i></div>
+  </div>`;
+}
+// Шкала дня: підйом, зміни, справи з часом, відбій — одна лінія
+function dayTimeline(date, timed, startI) {
+  let i = startI;
+  const rows = [];
+  const p = sleepPlan(date);
+  const rec = S.sleepDays[date] || {};
+  if (p) rows.push({ m: toMin(p.wake), html: `<div class="tl-plain${rec.wake ? ' done' : ''}"><b>Підйом</b><small>${rec.wake ? 'встав о ' + rec.wake : p.shift ? 'раніше через зміну' : 'за планом сну'}</small></div>`, cls: 'sleep' + (rec.wake ? ' done' : ''), time: p.wake });
+  for (const t of S.shifts.filter((x) => x.date === date && !x.absence)) rows.push({ m: toMin(t.time), html: shiftCard(t, { i: i }), cls: 'work', time: t.time });
+  for (const t of timed) rows.push({ m: toMin(t.time), html: taskRow(t, 0, { line: true }), cls: (t.done ? ' done' : '') + (isNow(t) ? ' now' : '') + (t.important ? ' imp' : ''), time: t.time, end: t.endTime, t });
+  if (p) rows.push({ m: bedAbsM(p.bed), html: `<div class="tl-plain"><b>Відбій</b><small>${p.shift ? 'рання зміна завтра' : fmtDur(sleepMinutes(p.bed, sleepPlan(addDays(date, 1))?.wake || p.wake)) + ' сну до підйому'}</small></div>`, cls: 'sleep', time: p.bed });
+  rows.sort((a, b) => a.m - b.m);
+  if (!rows.length) return '';
+  return `<div class="tsec tline">${rows.map((r, k) => `<div class="tl-row ${r.cls}${k === rows.length - 1 ? ' last' : ''}" style="--i:${i++}">
+      <span class="tl-time">${r.time}${r.end ? `<small>${r.end}</small>` : ''}</span><span class="tl-dot" aria-hidden="true"></span>${r.html}</div>`).join('')}</div>`;
+}
 function renderPlanDay(el) {
   const date = S.planDate;
   const start = weekStart(date); // тиждень обраного дня: пн–нд
@@ -743,26 +789,26 @@ function renderPlanDay(el) {
   let i = 0;
   const section = (title, items, opts = {}) => (items.length
     ? `<div class="tsec">${title ? `<div class="tsec-h">${title}</div>` : ''}${items.map((t) => taskRow(t, i++, opts)).join('')}</div>` : '');
-  // справи з часом — шкала: час ліворуч, лінія з точками, картка справа
-  const timeline = (items) => (items.length
-    ? `<div class="tsec tline">${items.map((t, k) => `<div class="tl-row${t.done ? ' done' : ''}${isNow(t) ? ' now' : ''}${t.important ? ' imp' : ''}${k === items.length - 1 ? ' last' : ''}" style="--i:${i}">
-        <span class="tl-time">${t.time}${t.endTime ? `<small>${t.endTime}</small>` : ''}</span><span class="tl-dot" aria-hidden="true"></span>${taskRow(t, i++, { line: true })}</div>`).join('')}</div>` : '');
-
+  const absences = S.shifts.filter((x) => x.date === date && x.absence);
+  const line = dayTimeline(date, timed, 0);
+  i = 20;
   const lateLabel = carried.every((t) => t.date === addDays(S.today, -1)) ? 'З учора' : 'Не зроблено раніше';
+  const hasAny = total || line || absences.length;
   el.innerHTML = `
     ${planHead(fmtLong.format(parseKey(date)), relDay(date), settingsBtn())}
     ${installBannerHTML()}
     <div class="cols">
     <div class="col">
     <div class="pstrip">${strip.join('')}</div>
-    ${total ? `<div class="pprog"><span>${done} з ${total} зроблено</span><div class="pbar"><i style="width:${Math.round(done / total * 100)}%"></i></div></div>` : ''}
-    ${shiftsOn(date).length ? `<div class="stagger shifts">${shiftsHTML(date)}</div>` : ''}
+    ${date === S.today ? nextHeroHTML() : ''}
+    ${absences.length ? `<div class="stagger shifts">${absences.map((t, k) => shiftCard(t, { i: k })).join('')}</div>` : ''}
+    ${hasAny ? `<div class="sched-h"><h2>Розклад</h2>${total ? `<span>${done} з ${list.length} ${plural(list.length, 'справи', 'справ', 'справ')}</span>` : ''}</div>` : ''}
     <div class="stagger tlist">
       ${section(lateLabel, carried, { carried: true })}
-      ${timeline(timed)}
-      ${section(timed.length ? (date === S.today ? 'Будь-коли сьогодні' : 'Будь-коли') : carried.length ? relDay(date) : '', any)}
+      ${line}
+      ${section(line ? (date === S.today ? 'Будь-коли сьогодні' : 'Будь-коли') : carried.length ? relDay(date) : '', any)}
     </div>
-    ${total || shiftsOn(date).length ? '' : `<div class="empty glass">${ISUN}<h2>${date < S.today ? 'Нічого не було' : 'Вільний день'}</h2><p>${date < S.today ? 'На цей день справ не планувалось.' : 'На цей день ще нічого не заплановано. Натисни «+» унизу.'}</p></div>`}
+    ${hasAny ? '' : `<div class="empty glass">${ISUN}<h2>${date < S.today ? 'Нічого не було' : 'Вільний день'}</h2><p>${date < S.today ? 'На цей день справ не планувалось.' : 'На цей день ще нічого не заплановано. Натисни «+» унизу.'}</p></div>`}
     </div>
     <div class="col side-only sticky">${calCardHTML(date)}${nextCardHTML()}</div>
     </div>`;
@@ -792,7 +838,7 @@ function aheadHTML() {
     : '<div class="calfree">Наперед поки нічого не заплановано</div>';
 }
 
-function calCardHTML(sel = null) {
+function calCardHTML(sel = null, { nav = true } = {}) {
   const t0 = parseKey(S.today);
   const first = new Date(t0.getFullYear(), t0.getMonth() + S.calOffset, 1);
   const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
@@ -809,11 +855,11 @@ function calCardHTML(sel = null) {
   }
   const monthName = cap(new Intl.DateTimeFormat('uk', { month: 'long' }).format(first));
   return `<div class="calcard glass">
-      <div class="cal-nav">
+      ${nav ? '' : '<!--'}<div class="cal-nav">
         <button class="icon-btn small press" data-act="cal-nav" data-d="-1" aria-label="Попередній місяць">${I.left}</button>
         <span><b>${monthName} ${first.getFullYear()}</b></span>
         <button class="icon-btn small press" data-act="cal-nav" data-d="1" aria-label="Наступний місяць">${I.right}</button>
-      </div>
+      </div>${nav ? '' : '-->'}
       <div class="cgrid wds"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span class="we">Сб</span><span class="we">Нд</span></div>
       <div class="cgrid">${cells.join('')}</div>
     </div>`;
@@ -833,10 +879,15 @@ function renderPlanCal(el) {
   const sel = S.planDate;
   const list = tasksOn(sel).sort(byTime);
   const busy = new Set(S.tasks.filter((t) => t.date.startsWith(keyOf(first).slice(0, 7))).map((t) => t.date)).size;
+  const ym = keyOf(first).slice(0, 7);
+  const nShifts = S.shifts.filter((t) => !t.absence && t.date.startsWith(ym)).length;
+  const nTasks = S.tasks.filter((t) => t.date.startsWith(ym)).length;
+  const eyebrow = [String(first.getFullYear()), nShifts ? `${nShifts} ${plural(nShifts, 'зміна', 'зміни', 'змін')}` : '', nTasks ? `${nTasks} ${plural(nTasks, 'справа', 'справи', 'справ')}` : (busy ? '' : 'справ поки немає')].filter(Boolean).join(' · ');
+  const monthName = cap(new Intl.DateTimeFormat('uk', { month: 'long' }).format(first));
   el.innerHTML = `
-    ${planHead(busy ? `${busy} ${plural(busy, 'день', 'дні', 'днів')} зі справами` : 'Справ поки немає', 'Календар', settingsBtn())}
+    ${planHead(eyebrow, monthName, `<button class="icon-btn glass press" data-act="cal-nav" data-d="-1" aria-label="Попередній місяць">${I.left}</button><button class="icon-btn glass press" data-act="cal-nav" data-d="1" aria-label="Наступний місяць">${I.right}</button>`)}
     <div class="cols">
-      <div class="col">${calCardHTML(sel)}${hoursCardHTML(sel, first)}</div>
+      <div class="col">${calCardHTML(sel, { nav: false })}${hoursCardHTML(sel, first)}</div>
       <div class="col sticky">
         <div class="tsec-h">${esc(cap(fmtLong.format(parseKey(sel))))}</div>
         ${shiftsOn(sel).length ? `<div class="stagger shifts">${shiftsHTML(sel)}</div>` : ''}
@@ -896,7 +947,7 @@ function openTaskSheet(task = null, date = S.today, opts = {}) {
   let repCustom = repMode() === 'custom';
 
   openSheet(`
-    <h2>${task ? 'Змінити завдання' : 'Нове завдання'}</h2>
+    <h2>${task ? 'Змінити справу' : 'Нова справа'}</h2>
     ${task ? '' : segHTML([['task', 'Справа'], ['shift', 'Робоча зміна']], 'task', 'add-kind', 'Що додати')}
     <label for="t-title" class="sr-only">Що треба зробити</label>
     <input id="t-title" class="big-input" maxlength="120" placeholder="Що треба зробити?" value="${esc(task ? task.title : '')}" autocomplete="off">
@@ -1157,14 +1208,15 @@ async function toggleTask(id, btn) {
 function openTaskNoteSheet(t, { afterMark = false } = {}) {
   const when = t.time ? ' · ' + timeRange(t) : '';
   openSheet(`
-    <h2>${esc(t.title)}</h2>
-    <div class="amount-sub">${esc(relDay(t.date))}${esc(when)} · <b class="${t.done ? 'ok' : ''}">${t.done ? 'Виконано' : 'Ще не виконано'}</b></div>
+    ${afterMark ? `<div class="done-head"><span class="done-ic" aria-hidden="true"><u></u><i>${I.check}</i></span><div><h2>Як пройшло?</h2><div class="amount-sub">${esc(t.title)}${esc(when)}</div></div></div>`
+      : `<h2>${esc(t.title)}</h2>
+    <div class="amount-sub">${esc(relDay(t.date))}${esc(when)} · <b class="${t.done ? 'ok' : ''}">${t.done ? 'Виконано' : 'Ще не виконано'}</b></div>`}
     ${t.note ? `<div class="habit-note-box">${INOTE}<span>${esc(t.note)}</span></div>` : ''}
     <label for="n-text" class="sr-only">Як пройшло</label>
     <textarea id="n-text" class="note-input big" rows="5" maxlength="500" placeholder="${afterMark ? 'Як пройшло? ' : ''}Результат, домовленості, що далі…">${esc(t.doneNote || '')}</textarea>
-    <div class="row-actions">
-      <button class="btn block glass press" data-skip>${afterMark ? 'Пропустити' : 'Скасувати'}</button>
+    <div class="stack-actions">
       <button class="btn primary block press" data-ok>Зберегти</button>
+      <button class="btn block ghost press" data-skip>${afterMark ? 'Пропустити' : 'Скасувати'}</button>
     </div>
   `, (sheet) => {
     const ta = sheet.querySelector('#n-text');
@@ -1306,13 +1358,22 @@ function hoursCardHTML(weekOf, monthFirst) {
       ${p.weekly ? `<span class="hr-bar"><u style="width:${pct}%"></u></span>` : ''}</div>`;
   }).join('');
   const extra = [m.sick ? `${m.sick} ${plural(m.sick, 'день', 'дні', 'днів')} лікарняного` : '', m.vacation ? `${m.vacation} ${plural(m.vacation, 'день', 'дні', 'днів')} відпустки` : ''].filter(Boolean).join(' · ');
-  return `<div class="hours glass">
-    <div class="hr-top"><b>Робочі години</b><button class="small-btn press" data-act="shift-add">${I.plus}Зміни</button></div>
-    <div class="hr-sum"><div><small>Тиждень ${parseKey(ws).getDate()}–${fmtShortDM.format(parseKey(we))}</small><b>${hoursShort(w.total)} год</b><span>${w.count} ${plural(w.count, 'зміна', 'зміни', 'змін')}</span></div>
-      <div><small>${esc(cap(monthName))}</small><b>${hoursShort(m.total)} год</b><span>${m.count} ${plural(m.count, 'зміна', 'зміни', 'змін')}</span></div></div>
-    ${rows}
-    ${extra ? `<div class="hr-extra">${esc(extra)}</div>` : ''}
-    <div class="hr-note">Без перерв: понад 6 год — мінус перерва місця</div>
+  const norm = placeList().reduce((a, p) => a + (p.weekly || 0), 0);
+  const wpct = norm ? Math.min(100, Math.round(w.total / (norm * 60) * 100)) : 0;
+  const several = placeList().filter((p) => w.byPlace[p.id]).length > 1;
+  const mExtra = [`${m.count} ${plural(m.count, 'зміна', 'зміни', 'змін')}`, m.sick ? `${m.sick} ${plural(m.sick, 'день', 'дні', 'днів')} лікарняного` : '', m.vacation ? `${m.vacation} ${plural(m.vacation, 'день', 'дні', 'днів')} відпустки` : ''].filter(Boolean).join(' · ');
+  return `<div class="hours2">
+    <button class="hcard press" data-act="shift-add" aria-label="Тиждень ${parseKey(ws).getDate()}–${fmtShortDM.format(parseKey(we))}: ${hoursShort(w.total)} год">
+      <small>${ws <= S.today && S.today <= we ? 'Цей тиждень' : `Тиждень ${parseKey(ws).getDate()}–${parseKey(we).getDate()}`}</small>
+      <b>${hoursShort(w.total)} <em>${norm ? '/ ' + norm + ' год' : 'год'}</em></b>
+      ${norm ? `<span class="hbar"><i style="width:${wpct}%"></i></span>` : `<span class="hsub">${w.count} ${plural(w.count, 'зміна', 'зміни', 'змін')}</span>`}
+    </button>
+    <button class="hcard press" data-act="shift-add" aria-label="${esc(cap(monthName))}: ${hoursShort(m.total)} год">
+      <small>${esc(cap(monthName))}</small>
+      <b>${hoursShort(m.total)} <em>год</em></b>
+      <span class="hsub">${esc(mExtra)}</span>
+    </button>
+    ${several ? `<div class="hplaces">${rows}</div>` : ''}
   </div>`;
 }
 
@@ -1338,7 +1399,7 @@ function openWorkShiftSheet(shift = null, date = S.today) {
   let mOff = (() => { const p = parseKey([...dates][0]); return (p.getFullYear() - t0.getFullYear()) * 12 + p.getMonth() - t0.getMonth(); })();
 
   openSheet(`
-    <h2>${editing ? 'Зміна' : 'Нова зміна'}</h2>
+    <h2>${editing ? 'Зміна' : 'Робоча зміна'}</h2>
     ${segHTML([['work', 'Робота'], ['sick', 'Лікарняний'], ['vacation', 'Відпустка']].concat(mode === 'holiday' ? [['holiday', 'Свято']] : []), mode, 'ws-mode', 'Тип')}
     <div data-work>
       <div class="gh">Де</div>
@@ -1873,50 +1934,62 @@ function renderSleep(el) {
   for (let i = 0; i < 7; i++) { const r = S.sleepDays[addDays(S.today, -i)] || {}; const d = sleepMinutes(r.bed, r.wake); if (d != null) { sum += d; cnt++; } }
   const shifts = Object.values(S.sleepDays).filter((r) => r.shift && r.date >= S.today).length;
   const streak = sleepStreak();
+  // смужка етапів: пройдені — повні, поточний — заповнений на частку тижня
+  const segs = stages.map((sg, i) => {
+    const dd = Math.round((parseKey(S.today) - parseKey(cfg.start)) / 864e5);
+    const f = !st ? 0 : st.idx > i ? 100 : st.idx === i ? (st.idx === STAGES - 1 && st.week >= STAGES ? 100 : Math.round(((dd % 7) + 1) / 7 * 100)) : 0;
+    return `<span class="sl-seg"><i style="width:${f}%"></i></span>`;
+  }).join('');
+  const onTime7 = onTimeIn(addDays(S.today, -6), S.today);
+  const avg = cnt ? Math.round(sum / cnt) : null;
   el.innerHTML = `
-    ${headHTML({ eyebrow: 'Режим сну' + (st ? ' · тиждень ' + wk : ''), title,
+    ${headHTML({ eyebrow: (st ? `Етап ${st.idx + 1} з ${STAGES} · тиждень ${wk}` : 'Режим сну'), title: 'Режим сну',
       actions: `<button class="icon-btn glass press" data-act="sleep-setup" aria-label="Налаштування режиму сну">${I.gear}</button>` })}
     <div class="cols">
     <div class="col sticky">
-    <div class="sl-today glass">
-      ${p ? `<div class="sl-big"><span><small>Підйом${p.shift ? ' · зміна' : ''}</small><b>${p.wake}</b></span><span><small>Відбій</small><b>${p.bed}</b></span></div>
-      <div class="sl-small"><span>Світло до <b>${fromMin(toMin(p.wake) + 30)}</b></span><span>Кава до <b>15:00</b></span><span>Тьмяне з <b>${fromMin(toMin(p.bed) - 120)}</b></span></div>`
+    <div class="sl-hero">
+      ${p ? `<div class="sl-big">
+        <span><small>Підйом</small><b>${p.wake}</b><em class="${p.shift ? 'work' : ''}">${p.shift ? 'раніше через зміну' : 'за планом'}</em></span>
+        <span><small>Відбій</small><b class="bed">${p.bed}</b><em>${avg != null ? fmtDur(avg) + ' сну' : 'світло до ' + fromMin(toMin(p.wake) + 30)}</em></span></div>`
       : `<div class="sl-hint">Програма почнеться ${esc(fmtLong.format(parseKey(cfg.start)))}.</div>`}
-      <div class="sl-line">${line}</div>
-      <div class="sl-line-l">${stages.map((sg) => `<span>${sg.wake}</span>`).join('')}</div>
+      <div class="sl-segs">${segs}</div>
+      ${title !== `Етап ${st ? st.idx + 1 : 0} з ${STAGES}` ? `<div class="sl-hint">${esc(title)}</div>` : ''}
       ${hint ? `<div class="sl-hint">${esc(hint)}</div>` : ''}
     </div>
     ${note}
+    <div class="sl-stats">
+      <div class="hcard"><small>Вставав вчасно</small><b>${onTime7} <em>з 7 днів</em></b></div>
+      <div class="hcard"><small>Поспіль</small><b>${streak} <em>${plural(streak, 'день', 'дні', 'днів')}</em></b></div>
+    </div>
     ${sleepWeekHTML()}
     </div>
     <div class="col">
-    ${sleepStepsHTML()}
-    <div class="sl-sec glass"><div class="sl-h"><b>Підйом за 30 днів</b><span>${streak ? streak + ' ' + plural(streak, 'день', 'дні', 'днів') + ' поспіль вчасно' : 'план пунктиром'}</span></div>${sleepChartHTML()}</div>
     <div class="set-group">
-      <button class="set-row link" data-act="sleep-log"><div class="l"><b>Журнал сну</b><span>${cnt ? 'середній сон ' + fmtDur(Math.round(sum / cnt)) : 'записуй, коли ліг і встав'}</span></div>${I.right}</button>
+      <button class="set-row link" data-act="sleep-log"><div class="l"><b>Журнал сну</b><span>${cnt ? 'середній сон ' + fmtDur(avg) : 'записуй, коли ліг і встав'}</span></div>${I.right}</button>
       <button class="set-row link" data-act="sleep-shifts"><div class="l"><b>Ранні зміни</b><span>${shifts ? shifts + ' ' + plural(shifts, 'запланована', 'заплановані', 'запланованих') : 'немає запланованих'}</span></div>${I.right}</button>
       <button class="set-row link" data-act="sleep-ideas"><div class="l"><b>Нічні ідеї</b><span>${S.ideas.length ? S.ideas.length + ' ' + plural(S.ideas.length, 'запис', 'записи', 'записів') : 'поки порожньо'}</span></div>${I.right}</button>
     </div>
+    ${sleepStepsHTML()}
     </div>
     </div>`;
   M.pulse(el.querySelector('.sl-line i.c'));
 }
 // Календар сну: останні 7 днів — коли встав (і скільки спав); вчасно — зелений, пізно — бурштиновий
 function sleepWeekHTML() {
-  const cells = [];
+  const bars = [];
   for (let i = 6; i >= 0; i--) {
     const d = addDays(S.today, -i);
     const r = S.sleepDays[d] || {};
     const p = sleepPlan(d);
     const w = isTime(r.wake) ? r.wake : '';
-    const st = !w ? 'none' : p && toMin(w) - toMin(p.wake) <= WAKE_GRACE ? 'ok' : p ? 'late' : 'none';
-    const dur = sleepMinutes((S.sleepDays[d] || {}).bed, r.wake);
-    cells.push(`<button class="swd ${st}${d === S.today ? ' today' : ''}" data-act="sleep-day" data-date="${d}" aria-label="${esc(fmtLong.format(parseKey(d)))}${w ? ', встав о ' + w : ''}">
-      <small>${WD_SHORT[parseKey(d).getDay()]}</small><b>${w || '—'}</b><span>${dur != null ? Math.floor(dur / 60) + 'г ' + pad(dur % 60) : ''}</span></button>`);
+    const diff = w && p ? toMin(w) - toMin(p.wake) : null;
+    const st = !w ? 'none' : diff != null && diff <= WAKE_GRACE ? 'ok' : p ? 'late' : 'none';
+    // висота: план — на пунктирі (46 px з 72), раніше — нижче, пізніше — вище
+    const h = !w ? 6 : Math.max(10, Math.min(70, 46 + (diff || 0) / 3));
+    bars.push(`<button class="sbar ${st}${d === S.today ? ' today' : ''}" data-act="sleep-day" data-date="${d}" style="--h:${Math.round(h)}px;--i:${6 - i}" aria-label="${esc(fmtLong.format(parseKey(d)))}${w ? ', встав о ' + w : ', не записано'}"><i></i><small>${WD_SHORT[parseKey(d).getDay()]}</small></button>`);
   }
-  const streak = sleepStreak();
-  return `<div class="sl-week"><div class="tsec-h">Календар сну${streak ? `<span>${streak} ${plural(streak, 'день', 'дні', 'днів')} поспіль вчасно</span>` : ''}</div>
-    <div class="swgrid">${cells.join('')}</div></div>`;
+  return `<div class="sl-chart"><div class="sl-ch-h"><b>Підйом за тиждень</b><span>план — пунктир</span></div>
+    <div class="sbars"><u aria-hidden="true"></u>${bars.join('')}</div></div>`;
 }
 // Кроки режиму на сьогодні (підйом, світло, кава…) — відмічаються тут
 function sleepStepsHTML() {

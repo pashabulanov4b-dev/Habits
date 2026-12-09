@@ -6,7 +6,7 @@ import anime from './vendor/anime.es.js';
 const reduce = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SPRING = 'spring(1, 170, 14, 0)';      // відмітки, кнопки
 const SOFT = 'spring(1, 110, 15, 0)';        // появи списків
-const LIME = '#D4F57A';
+const LIME = '#D9C7A3';
 
 /** Пружинний «поп» елемента (галочка, кнопка) */
 export function pop(el, from = 0.72) {
@@ -124,7 +124,7 @@ export function tabBounce(icon) {
 export function glow(el) {
   if (!el || reduce()) return;
   anime({ targets: el, keyframes: [{ scale: 1.025, duration: 180 }, { scale: 1, duration: 650 }], easing: 'easeOutElastic(1, .6)' });
-  anime({ targets: el, boxShadow: ['0 0 0 0 rgba(212,245,122,.0)', '0 0 0 6px rgba(212,245,122,.18)', '0 0 0 0 rgba(212,245,122,0)'], duration: 1100, easing: 'easeOutQuad' });
+  anime({ targets: el, boxShadow: ['0 0 0 0 rgba(217,199,163,.0)', '0 0 0 6px rgba(217,199,163,.18)', '0 0 0 0 rgba(217,199,163,0)'], duration: 1100, easing: 'easeOutQuad' });
 }
 
 /** Поточний етап у «Режимі сну» пульсує один раз */
