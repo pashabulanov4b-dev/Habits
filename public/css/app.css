@@ -1640,3 +1640,8 @@ button, input, textarea, select { font-family: var(--sans); }
   .tab.on { color: var(--bg); }
   .tabbar .brand small { color: var(--muted); }
 }
+/* смужка кольору зміни — акуратна риска всередині картки, без «дужки» по краю */
+.shift, .shift.glass, .shift.abs { border-left: 1px solid var(--line-2); }
+.shift::before { left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--pc); }
+.shift.abs { align-items: center; min-height: 52px; }
+.shift.abs .sh-body b { color: var(--text); }
