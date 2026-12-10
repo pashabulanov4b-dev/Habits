@@ -872,7 +872,7 @@ function renderPlanDay(el) {
     </div>
     ${hasAny ? '' : `<div class="empty glass">${ISUN}<h2>${date < S.today ? 'Нічого не було' : 'Вільний день'}</h2><p>${date < S.today ? 'На цей день справ не планувалось.' : 'На цей день ще нічого не заплановано. Натисни «+» унизу.'}</p></div>`}
     </div>
-    <div class="col side-only sticky">${calCardHTML(date)}${nextCardHTML()}</div>
+    <div class="col side-only sticky">${calCardHTML(date)}</div>
     </div>`;
 }
 

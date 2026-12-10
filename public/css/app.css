@@ -569,8 +569,9 @@ small.warn:empty { display: none; }
 .col.side-only { display: none; }
 .tabbar .brand { display: none; }
 
-/* ===== iPad і ноутбук: однаковий вигляд — бокове меню + широкий контент ===== */
-@media (min-width: 768px) {
+/* ===== Ноутбук і iPad горизонтально (від 1100px): бокове меню + дві колонки.
+   iPad вертикально — той самий вигляд, що й на телефоні, по центру ===== */
+@media (min-width: 1100px) {
   :root {
     --nav-w: 232px;
     --gx: clamp(20px, 2.6vw, 36px);
@@ -620,17 +621,7 @@ small.warn:empty { display: none; }
   .tgroups { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
 }
 
-/* вужчі широкі екрани (iPad вертикально): компактне меню з іконками, решта — так само */
-@media (min-width: 768px) and (max-width: 1099px) {
-  :root { --nav-w: 76px; }
-  .tabbar { padding: 12px 10px; align-items: stretch; }
-  .tabbar .brand { justify-content: center; padding: 4px 0 14px; }
-  .tabbar .brand span { display: none; }
-  .tab { justify-content: center; padding: 0; height: 56px; font-size: 0; gap: 0; }
-  .tab svg { width: 24px; height: 24px; }
-}
-
-@media (min-width: 768px) {
+@media (min-width: 1100px) {
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 24px; align-items: start; }
   .view:not([data-view="sleep"]) .cols { grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); }
   .col.side-only { display: flex; }
@@ -724,7 +715,7 @@ small.warn:empty { display: none; }
    ===================================================================== */
 :root { --violet: #B3A8FF; --teal: #6FE3D3; }
 .tabbar { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-@media (max-width: 767px) {
+@media (max-width: 1099px) {
   .tab { font-size: 10px; letter-spacing: -.01em; }
   .tab span { max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; }
   .tab svg { width: 22px; height: 22px; }
@@ -780,7 +771,7 @@ small.warn:empty { display: none; }
 .jdate input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .note-input.jta { min-height: 200px; }
 
-@media (min-width: 768px) {
+@media (min-width: 1100px) {
   .view[data-view="journal"] > * { max-width: 760px; }
 }
 @media (max-width: 359px) { .jchips { gap: 5px; } .jchip { padding: 0 10px; font-size: 13px; gap: 5px; } }
@@ -882,7 +873,7 @@ small.warn:empty { display: none; }
 .ltime { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .ltime b { font-family: var(--round); font-size: 44px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .ltime small { font-size: 13px; color: var(--muted); font-weight: 700; }
-@media (min-width: 768px) { .view[data-view="sleep"] .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); } }
+@media (min-width: 1100px) { .view[data-view="sleep"] .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); } }
 
 /* ===== Повторювані завдання ===== */
 .trep { display: inline-flex; vertical-align: -2px; margin-left: 6px; opacity: .55; }
@@ -1071,9 +1062,9 @@ small.warn:empty { display: none; }
 .sheet .chip { min-height: 38px; padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; }
 .sheet .chip svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
 .tabbar { background: rgba(26,28,34,.62); border-color: rgba(255,255,255,.1); }
-@media (max-width: 767px) { .tab { font-size: 11px; } }
+@media (max-width: 1099px) { .tab { font-size: 11px; } }
 @media (max-width: 359px) { .tab { font-size: 10px; } }
-@media (max-width: 767px) { .view:not([data-view="sleep"]) { padding-bottom: calc(var(--safe-bottom) + 200px); } }
+@media (max-width: 1099px) { .view:not([data-view="sleep"]) { padding-bottom: calc(var(--safe-bottom) + 200px); } }
 
 /* гортання тижнів на «Звичках» */
 .wkpager { display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
@@ -1212,7 +1203,7 @@ small.warn:empty { display: none; }
 .sheet { background: rgba(21,23,29,.96); border-color: var(--line); box-shadow: 0 -20px 60px rgba(0,0,0,.5); }
 .set-group { background: var(--surface); border-color: var(--line); }
 
-@media (min-width: 768px) {
+@media (min-width: 1100px) {
   .tabbar { display: flex; height: auto; border-radius: 24px; }
   .tab.on { color: #0B0C10; }
   .tab-indicator { border-radius: 18px; }
@@ -1330,14 +1321,14 @@ small.warn:empty { display: none; }
 .view:not([data-view="sleep"]) { padding-bottom: 0; }
 .view::after { content: ""; display: block; flex: 0 0 auto; width: 1px; height: calc(var(--safe-bottom) + 104px); }
 .view:not([data-view="sleep"])::after { height: calc(var(--safe-bottom) + 184px); }
-@media (max-width: 767px) { .view:not([data-view="sleep"]) { padding-bottom: 0; } }
-@media (min-width: 768px) { .view::after { height: 48px; } .view:not([data-view="sleep"])::after { height: 160px; } }
+@media (max-width: 1099px) { .view:not([data-view="sleep"]) { padding-bottom: 0; } }
+@media (min-width: 1100px) { .view::after { height: 48px; } .view:not([data-view="sleep"])::after { height: 160px; } }
 
 /* Вікна: рядки не стискаються (інакше кнопка внизу обрізалась), прокрутка не тягне сторінку під вікном */
 .sheet { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; max-height: calc(100% - var(--safe-top) - 12px); padding-bottom: 0; }
 .sheet > * { flex-shrink: 0; }
 .sheet::after { content: ""; display: block; flex: 0 0 auto; height: calc(var(--safe-bottom) + 6px); }
-@media (min-width: 768px) { .sheet { max-height: min(88vh, 860px); } .sheet::after { height: 10px; } }
+@media (min-width: 1100px) { .sheet { max-height: min(88vh, 860px); } .sheet::after { height: 10px; } }
 .sl-note b.nw { white-space: nowrap; }
 
 /* ===== Лінії під днями замість крапок ===== */
@@ -1360,10 +1351,10 @@ small.warn:empty { display: none; }
 .planbar.fab i { width: auto; height: auto; background: none; box-shadow: none; border-radius: 0; }
 .planbar.fab i svg { width: 26px; height: 26px; stroke-width: 2.6; }
 .planbar.fab:active { transform: scale(.92); }
-@media (min-width: 768px) { .planbar.fab { width: 60px; right: var(--gx); bottom: var(--gx); } }
+@media (min-width: 1100px) { .planbar.fab { width: 60px; right: var(--gx); bottom: var(--gx); } }
 /* Без довгого поля внизу потрібно менше місця */
 .view:not([data-view="sleep"])::after { height: calc(var(--safe-bottom) + 170px); }
-@media (min-width: 768px) { .view:not([data-view="sleep"])::after { height: 110px; } }
+@media (min-width: 1100px) { .view:not([data-view="sleep"])::after { height: 110px; } }
 
 /* =====================================================================
    ТЕМА «ЛІС І ПІСОК» (без скла) — точно за макетом
@@ -1398,7 +1389,7 @@ button, input, textarea, select { font-family: var(--sans); }
 .view { gap: 18px; }
 
 /* меню внизу + кнопка «+» в одному ряду */
-@media (max-width: 767px) {
+@media (max-width: 1099px) {
   .tabbar { height: 64px; border-radius: 32px; padding: 6px; background: var(--surface); border: 1px solid var(--line);
     box-shadow: 0 12px 30px rgba(0,0,0,.4); -webkit-backdrop-filter: none; backdrop-filter: none;
     bottom: max(20px, calc(var(--safe-bottom) + 2px)); transition: right .35s var(--ease); }
@@ -1565,7 +1556,7 @@ button, input, textarea, select { font-family: var(--sans); }
 .sheet > h2, .sheet .done-head h2 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -.02em; padding-right: 56px; }
 .sheet-x { position: absolute; top: 25px; right: var(--gutter); width: 44px; height: 44px; border-radius: 22px; background: var(--surface-2); display: grid; place-items: center; z-index: 2; }
 .sheet-x svg { width: 16px; height: 16px; fill: none; stroke: var(--text); stroke-width: 2.6; stroke-linecap: round; }
-@media (min-width: 768px) { .sheet { border-radius: 30px; border: 1px solid var(--line); } .sheet-x { top: 18px; right: 20px; } }
+@media (min-width: 1100px) { .sheet { border-radius: 30px; border: 1px solid var(--line); } .sheet-x { top: 18px; right: 20px; } }
 .amount-sub { color: var(--muted); font-size: 14px; font-weight: 600; }
 .useg, .sheet .useg { background: var(--surface-2); border: 0; border-radius: 16px; padding: 4px; }
 .useg button { min-height: 40px; border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--muted); }
@@ -1606,7 +1597,7 @@ button, input, textarea, select { font-family: var(--sans); }
 }
 /* правки після першої звірки з макетом */
 .hero { align-items: stretch; text-align: left; flex-direction: column; }
-@media (max-width: 767px) { .tabbar { transition: none; } }
+@media (max-width: 1099px) { .tabbar { transition: none; } }
 .tl-dot::before { z-index: 1; }
 .tl-dot::after { z-index: 0; }
 .task { display: flex; align-items: center; gap: 10px; }
@@ -1618,7 +1609,7 @@ button, input, textarea, select { font-family: var(--sans); }
 .small-btn { background: var(--surface-3); color: var(--text); border: 0; border-radius: 12px; font-weight: 700; }
 .sheet > .amount-sub { margin-top: -10px; }
 .sl-hero .sl-big span { background: none; border: 0; padding: 0; box-shadow: none; border-radius: 0; }
-@media (min-width: 768px) {
+@media (min-width: 1100px) {
   .tabbar, .tabbar.glass { background: var(--surface); border: 1px solid var(--line); box-shadow: none; }
   .tab-indicator { background: var(--text); box-shadow: none; }
   .tab.on { color: var(--bg); }
@@ -1712,3 +1703,8 @@ button, input, textarea, select { font-family: var(--sans); }
 .tbody.holding { transform: scale(.97); transition: transform .45s ease; }
 .task-info-note { font-size: 15px; color: var(--text); white-space: pre-wrap; }
 @media (prefers-reduced-motion: reduce) { .tbody, .tbody.holding { transition: none; transform: none; } }
+
+/* iPad вертикально і вузькі вікна: телефонний вигляд, трохи ширша колонка по центру */
+@media (min-width: 700px) and (max-width: 1099px) {
+  :root { --side: max(var(--gutter), calc((100vw - 620px) / 2)); }
+}
