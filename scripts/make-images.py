@@ -1,80 +1,58 @@
 """Генерує іконки та splash-екрани для iPhone. Запуск: python3 scripts/make-images.py"""
-import math
 import re
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent / "public"
-BG = (6, 7, 10)
-LIME = (212, 245, 122)
+# Палітра «Ліс і пісок»
+BG_TOP = (24, 33, 27)
+BG_BOT = (11, 15, 13)
+SAND = (217, 199, 163)
+SAGE = (140, 169, 140)
 
 
 def background(w, h, scale=1.0):
-    img = Image.new("RGB", (w, h), BG)
-    glow = Image.new("RGB", (w, h), BG)
-    d = ImageDraw.Draw(glow)
-    s = min(w, h)
-    blobs = [((0.78, 0.18), 0.42, (91, 61, 245)), ((0.15, 0.62), 0.38, (16, 169, 154)), ((0.85, 0.88), 0.30, (120, 150, 40))]
-    for (cx, cy), r, col in blobs:
-        R = s * r * scale
-        x, y = w * cx, h * cy
-        d.ellipse([x - R, y - R, x + R, y + R], fill=col)
-    glow = glow.filter(ImageFilter.GaussianBlur(s * 0.16))
-    return Image.blend(img, glow, 0.55)
+    """Стриманий вертикальний градієнт лісового кольору."""
+    img = Image.new("RGB", (w, h), BG_BOT)
+    d = ImageDraw.Draw(img)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        d.line([(0, y), (w, y)], fill=tuple(int(BG_TOP[i] * (1 - t) + BG_BOT[i] * t) for i in range(3)))
+    return img
 
 
-def mark(size, pad_ratio=0.22):
-    """Скляне коло з салатовим кільцем і галочкою, RGBA."""
+def _ring(d, cx, cy, r, w, col, fill):
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill, outline=col, width=w)
+
+
+def mark(size, scale=1.0, col=SAND + (255,), dash=SAGE + (255,), fill=BG_TOP + (255,)):
+    """Знак застосунку: відрізок справи (точка початку, лінія, точка кінця) і пунктир вільного часу, RGBA."""
     S = size * 4
-    layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    pad = S * pad_ratio
-    box = [pad, pad, S - pad, S - pad]
-    # скло
-    d.ellipse(box, fill=(255, 255, 255, 26), outline=(255, 255, 255, 60), width=int(S * 0.006))
-    # кільце
-    w = int(S * 0.07)
-    inner = [box[0] + w, box[1] + w, box[2] - w, box[3] - w]
-    d.arc(inner, start=0, end=360, fill=(255, 255, 255, 34), width=w)
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.arc(inner, start=-90, end=200, fill=LIME + (200,), width=w)
-    glow = glow.filter(ImageFilter.GaussianBlur(S * 0.02))
-    layer = Image.alpha_composite(layer, glow)
-    d = ImageDraw.Draw(layer)
-    d.arc(inner, start=-90, end=200, fill=LIME + (255,), width=w)
-    # заокруглені кінці дуги
-    cx, cy = S / 2, S / 2
-    rr = (inner[2] - inner[0]) / 2 - w / 2
-    for ang in (-90, 200):
-        a = math.radians(ang)
-        x, y = cx + rr * math.cos(a), cy + rr * math.sin(a)
-        d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=LIME + (255,))
-    # галочка
-    pts = [(S * 0.385, S * 0.51), (S * 0.465, S * 0.59), (S * 0.625, S * 0.415)]
-    d.line(pts, fill=(242, 244, 247, 255), width=int(S * 0.055), joint="curve")
-    for x, y in (pts[0], pts[-1]):
-        r = S * 0.0275
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(242, 244, 247, 255))
-    return layer.resize((size, size), Image.LANCZOS)
+    L = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(L)
+    k = S / 1024 * scale
+    cx = S / 2
+    r, rw, lw = int(80 * k), int(50 * k), int(52 * k)
+    y1, y2 = S / 2 - 250 * k, S / 2 + 90 * k
+    d.rounded_rectangle([cx - lw / 2, y1, cx + lw / 2, y2], radius=lw / 2, fill=col)
+    for i in range(2):
+        y = y2 + r + 40 * k + i * 100 * k
+        d.rounded_rectangle([cx - lw / 2, y, cx + lw / 2, y + 66 * k], radius=lw / 2, fill=dash)
+    _ring(d, cx, y1, r, rw, col, fill)
+    _ring(d, cx, y2, r, rw, col, fill)
+    return L.resize((size, size), Image.LANCZOS)
 
 
-def icon(size, pad_ratio=0.2):
+def icon(size, scale=1.0):
     base = background(size, size).convert("RGBA")
-    base.alpha_composite(mark(size, pad_ratio))
+    base.alpha_composite(mark(size, scale))
     return base.convert("RGB")
 
 
 def badge(size=96):
-    img = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    S = size * 4
-    pts = [(S * 0.25, S * 0.52), (S * 0.42, S * 0.69), (S * 0.76, S * 0.33)]
-    d.line(pts, fill=(255, 255, 255, 255), width=int(S * 0.12), joint="curve")
-    for x, y in (pts[0], pts[-1]):
-        r = S * 0.06
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, 255))
-    return img.resize((size, size), Image.LANCZOS)
+    """Монохромний значок для сповіщень: той самий знак білим, прозоре тло."""
+    w = (255, 255, 255, 255)
+    return mark(size, 1.35, col=w, dash=w, fill=(0, 0, 0, 0))
 
 
 # (ширина в pt, висота в pt, масштаб) — усі актуальні iPhone
@@ -86,8 +64,8 @@ SPLASH = [
 
 def splash(wpt, hpt, sc):
     w, h = wpt * sc, hpt * sc
-    img = background(w, h, 1.0).convert("RGBA")
-    m = mark(int(w * 0.42), 0.12)
+    img = background(w, h).convert("RGBA")
+    m = mark(int(w * 0.62), 1.0)
     img.alpha_composite(m, ((w - m.width) // 2, int(h * 0.42 - m.height / 2)))
     return img.convert("RGB")
 
@@ -99,7 +77,7 @@ def main():
     big.resize((512, 512), Image.LANCZOS).save(ROOT / "icons/icon-512.png", optimize=True)
     big.resize((192, 192), Image.LANCZOS).save(ROOT / "icons/icon-192.png", optimize=True)
     big.resize((180, 180), Image.LANCZOS).save(ROOT / "icons/apple-touch-icon.png", optimize=True)
-    icon(1024, 0.28).resize((512, 512), Image.LANCZOS).save(ROOT / "icons/icon-maskable-512.png", optimize=True)
+    icon(1024, 0.78).resize((512, 512), Image.LANCZOS).save(ROOT / "icons/icon-maskable-512.png", optimize=True)
     badge().save(ROOT / "icons/badge-96.png", optimize=True)
 
     links = []
