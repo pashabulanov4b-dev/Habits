@@ -1714,23 +1714,9 @@ async function putSleep(rec) {
 const saveSleepCfg = (patch) => putSleep({ id: 's-cfg', kind: 'cfg', ...(S.sleepCfg || {}), ...patch });
 const setSleepDay = (date, patch) => putSleep({ id: 's-d-' + date, kind: 'day', date, bed: '', wake: '', shift: '', ...(S.sleepDays[date] || {}), ...patch });
 
+// «Кроки» режиму сну прибрані: старі звички сну видаляємо (журнал сну і час підйому/відбою лишаються)
 async function ensureSleepHabits() {
-  const want = SLEEP_ORDER.concat(S.sleepCfg && S.sleepCfg.melatonin ? ['melatonin'] : []);
-  for (const key of want) {
-    if (sleepHabit(key)) continue;
-    const d = SLEEP_HABITS[key];
-    await saveHabit({ name: d.name, full: d.full, min: d.min, kind: 'check', perWeek: 7, note: d.note || '', askNote: false, sleep: key });
-  }
-  // звички сну зʼявляються з дня старту програми
-  for (const h of S.habits.filter((x) => x.sleep)) {
-    if (S.sleepCfg && S.sleepCfg.start && h.start !== S.sleepCfg.start) {
-      Object.assign(h, { start: S.sleepCfg.start, updatedAt: Date.now(), dirty: true });
-      await db.put('habits', { ...h });
-      scheduleSync();
-    }
-  }
-  const mel = sleepHabit('melatonin');
-  if (mel && !(S.sleepCfg && S.sleepCfg.melatonin)) await deleteHabit(mel.id);
+  for (const h of S.habits.filter((x) => x.sleep)) await deleteHabit(h.id);
 }
 
 // Підпис звички сну в списку: час береться з поточного етапу
@@ -1922,29 +1908,86 @@ function sleepHint(p) {
   return out;
 }
 
-// дні після нічної зміни не рвуть серію і не рахуються
+// Вчасно = записаний підйом не пізніше плану + 15 хв. Дні після нічної зміни не рвуть серію і не рахуються
+function wakeOk(d) {
+  const w = (S.sleepDays[d] || {}).wake;
+  const p = sleepPlan(d);
+  return !!(p && isTime(w) && toMin(w) - toMin(p.wake) <= WAKE_GRACE);
+}
 function sleepStreak() {
-  const h = sleepHabit('wake');
-  if (!h) return 0;
+  if (!sleepActive()) return 0;
   const all = sleepDaysAll();
-  let d = val(h.id, S.today) === 2 || (all[S.today] || {}).recover ? S.today : addDays(S.today, -1), n = 0;
+  let d = wakeOk(S.today) || (all[S.today] || {}).recover ? S.today : addDays(S.today, -1), n = 0;
   while (d >= S.sleepCfg.start) {
     if ((all[d] || {}).recover) { d = addDays(d, -1); continue; }
-    if (val(h.id, d) !== 2) break;
+    if (!wakeOk(d)) break;
     n++; d = addDays(d, -1);
   }
   return n;
 }
 function onTimeIn(from, to) {
-  const h = sleepHabit('wake');
   const all = sleepDaysAll();
   let n = 0, total = 0;
   for (let d = from; d <= to; d = addDays(d, 1)) {
     if ((all[d] || {}).recover || d < S.sleepCfg.start) continue;
     total++;
-    if (h && val(h.id, d) === 2) n++;
+    if (wakeOk(d)) n++;
   }
   return { n, total };
+}
+
+// Перше відкриття після ночі: «О котрій ліг і прокинувся?»
+function maybeAskSleep() {
+  if (!sleepActive() || document.visibilityState !== 'visible') return;
+  const h = new Date().getHours();
+  if (h < 4 || h >= 18) return;
+  const rec = S.sleepDays[S.today] || {};
+  if (isTime(rec.wake) && isTime(rec.bed)) return;
+  let asked = '';
+  try { asked = localStorage.getItem('sleepAsked') || ''; } catch (e) { /* ок */ }
+  if (asked === S.today || document.querySelector('#sheet-root .sheet-wrap')) return;
+  openMorningSheet();
+}
+function openMorningSheet(date = S.today) {
+  const rec = S.sleepDays[date] || {};
+  const p = sleepPlan(date);
+  const pPrev = sleepPlan(addDays(date, -1));
+  const bed0 = rec.bed || (pPrev && !pPrev.night ? pPrev.bed : '') || '00:00';
+  const n = new Date();
+  const wake0 = rec.wake || (date === S.today ? pad(n.getHours()) + ':' + pad(Math.floor(n.getMinutes() / 5) * 5) : (p ? p.wake : '08:00'));
+  const markAsked = () => { try { localStorage.setItem('sleepAsked', date); } catch (e) { /* ок */ } };
+  openSheet(`
+    <h2>${date === S.today ? 'Доброго ранку' : esc(fmtLong.format(parseKey(date)))}</h2>
+    <div class="amount-sub">${p ? (p.recover ? 'Після нічної зміни — без оцінки, просто запиши.' : `План: відбій <b>${pPrev && !pPrev.night ? pPrev.bed : '—'}</b> · підйом <b>${p.wake}</b>`) : 'Запиши, як спав.'}</div>
+    <div class="field-row">
+      <div class="field"><label>Ліг о</label><input type="time" data-bed value="${esc(bed0)}"></div>
+      <div class="field"><label>Прокинувся о</label><input type="time" data-wake value="${esc(wake0)}"></div>
+    </div>
+    <div class="amount-status" data-verdict></div>
+    <button class="btn primary block press" data-ok>Зберегти</button>
+    <button class="btn block press" data-skip>Не зараз</button>
+  `, (sheet) => {
+    const q = (k) => sheet.querySelector(k);
+    const paint = () => {
+      const b = q('[data-bed]').value, w = q('[data-wake]').value;
+      const dur = sleepMinutes(b, w);
+      let v = dur != null ? `Сон: <b class="ok">${fmtDur(dur)}</b>` : '';
+      if (p && !p.recover && isTime(w)) v += toMin(w) - toMin(p.wake) <= WAKE_GRACE ? ' · <b class="ok">встав вчасно</b>' : ' · пізніше плану';
+      q('[data-verdict]').innerHTML = v;
+    };
+    sheet.querySelectorAll('input').forEach((i) => i.addEventListener('input', paint));
+    paint();
+    q('[data-ok]').addEventListener('click', async () => {
+      const b = q('[data-bed]').value, w = q('[data-wake]').value;
+      if (!isTime(w)) { q('[data-wake]').focus(); return; }
+      await setSleepDay(date, { bed: isTime(b) ? b : '', wake: w });
+      markAsked();
+      closeSheet();
+      toast('Записано');
+      rerenderAnimated();
+    });
+    q('[data-skip]').addEventListener('click', () => { markAsked(); closeSheet(); });
+  });
 }
 async function repeatSleepWeek() {
   const st = stageOn(S.sleepCfg, S.today);
@@ -2059,7 +2102,6 @@ function renderSleep(el) {
       <button class="set-row link" data-act="sleep-shifts"><div class="l"><b>Ранні зміни</b><span>${shifts ? shifts + ' ' + plural(shifts, 'запланована', 'заплановані', 'запланованих') : 'немає запланованих'}</span></div>${I.right}</button>
       <button class="set-row link" data-act="sleep-ideas"><div class="l"><b>Нічні ідеї</b><span>${S.ideas.length ? S.ideas.length + ' ' + plural(S.ideas.length, 'запис', 'записи', 'записів') : 'поки порожньо'}</span></div>${I.right}</button>
     </div>
-    ${sleepStepsHTML()}
     </div>
     </div>`;
   M.pulse(el.querySelector('.sl-line i.c'));
@@ -2188,8 +2230,6 @@ function openSleepSetup() {
     <div class="sl-stages" data-prev></div>
     <div class="field"><label>${IBELL}Сповіщення</label></div>
     <div class="set-group">${NOTIFS.map(([k, l]) => `<div class="set-row"><div class="l"><b>${esc(l)}</b></div><button type="button" class="switch" role="switch" aria-checked="${notif[k]}" data-n="${k}" aria-label="${esc(l)}"></button></div>`).join('')}</div>
-    <div class="set-group"><div class="set-row"><div class="l"><b>Мелатонін</b><span>Звичка вимкнена за замовчуванням. Тільки після консультації з лікарем.</span></div>
-      <button type="button" class="switch" role="switch" aria-checked="${!!c.melatonin}" data-mel aria-label="Мелатонін"></button></div></div>
     <button class="btn primary block press" data-ok>${active ? 'Зберегти' : 'Почати програму'}</button>
     ${active ? '<button class="btn danger block press" data-off>Завершити програму</button>' : ''}
   `, (sheet) => {
@@ -2204,7 +2244,7 @@ function openSleepSetup() {
     sheet.querySelector('[data-ok]').addEventListener('click', async () => {
       const patch = { active: true, start: sheet.querySelector('[data-start]').value || S.today, repeats: S.sleepCfg ? S.sleepCfg.repeats || 0 : 0,
         notif: Object.fromEntries([...sheet.querySelectorAll('[data-n]')].map((sw) => [sw.dataset.n, sw.getAttribute('aria-checked') === 'true'])),
-        melatonin: sheet.querySelector('[data-mel]').getAttribute('aria-checked') === 'true',
+        melatonin: false,
         need: Number(sheet.querySelector('[data-need]').value) || needOf(null) };
       for (const k of Object.keys(SLEEP_DEFAULTS)) { const v = val2(k); if (!isTime(v)) { toast('Заповни всі часи'); return; } patch[k] = v; }
       if (S.sleepCfg && S.sleepCfg.start !== patch.start) patch.repeats = 0;
@@ -2434,8 +2474,8 @@ document.addEventListener('visibilitychange', () => {
   if (now !== S.today) {
     if (S.planDate === S.today) S.planDate = now;
     S.today = now;
-    generateInstances().then(rerenderAnimated);
-  }
+    generateInstances().then(rerenderAnimated).then(maybeAskSleep);
+  } else maybeAskSleep();
 });
 
 function onServerMerge() {
@@ -2479,5 +2519,7 @@ async function start() {
   // свій графік — після першої синхронізації, щоб не дублювати зміни з іншого пристрою
   setTimeout(() => { seedShifts().catch(() => {}); }, 2500);
   maybeShowIntro();
+  if (S.habits.some((h) => h.sleep)) ensureSleepHabits().then(() => rerender()).catch(() => {});
+  setTimeout(maybeAskSleep, 1200);
 }
 start();
