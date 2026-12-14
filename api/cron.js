@@ -3,7 +3,7 @@ import { redis, keys, noDb } from './_lib/redis.js';
 import { parse } from './_lib/merge.js';
 import { isDue, buildMessage, localParts, dueTasks, taskMessage, remindAtOf } from './_lib/reminder.js';
 import { dueSleep, withShiftWakes } from '../public/js/sleepcore.js';
-import { isWork, wakeForShift } from '../public/js/workcore.js';
+import { isWork, isNightShift, wakeForShift } from '../public/js/workcore.js';
 
 // Викликається за розкладом (GitHub Actions кожні ~15 хв) з заголовком Authorization: Bearer CRON_SECRET.
 // Надсилає: щоденне нагадування про звички + нагадування про завдання з дзвіночком.
@@ -49,12 +49,13 @@ export default async function handler(req, res) {
       let days = Object.fromEntries(recs.filter((r) => r.kind === 'day' && !r.deleted).map((r) => [r.date, r]));
       // робочі зміни сьогодні/вчора → ранній підйом
       const places = Object.fromEntries(Object.values((await redis.hgetall(keys.places(uid))) || {}).map(parse).filter(Boolean).map((p) => [p.id, p]));
-      const wakes = {};
+      const wakes = {}, nights = [];
       Object.values(tasksAll || {}).map(parse).filter((t) => t && !t.deleted && isWork(t)).forEach((t) => {
+        if (isNightShift(t)) { nights.push(t.date); return; }
         const w = wakeForShift(t, places[t.place]);
         if (!wakes[t.date] || w < wakes[t.date]) wakes[t.date] = w;
       });
-      days = withShiftWakes(scfg, days, wakes);
+      days = withShiftWakes(scfg, days, wakes, nights);
       const sleepSent = { ...(cfg.sleepSent || {}) };
       if (scfg && !scfg.deleted) {
         dueSleep(scfg, days, local, sleepSent, now).forEach((n) => {

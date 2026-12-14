@@ -269,3 +269,37 @@ test('MCP: initialize, add_task, add_shift, list_schedule, update/delete', async
   assert.equal(l.structuredContent.days[0].items.length, 0);
   assert.equal(l.structuredContent.days[1].items[0].type, 'shift');
 });
+
+import { isNightShift } from '../public/js/workcore.js';
+
+test('режим сну: перед ранньою зміною відбій раніше, нічна зміна без оцінки', () => {
+  const cfg = { active: true, start: '2026-12-01', need: 450 }; // етап 3: підйом 09:00, відбій 01:15
+  // завтра зміна, підйом 06:25 → відбій не пізніше 22:55
+  const d = withShiftWakes(cfg, {}, { '2026-12-21': '06:25' });
+  const p = planOn(cfg, d, '2026-12-20');
+  assert.deepEqual([p.bed, p.early, p.nextWake, p.stageBed, p.creative], ['22:55', true, '06:25', '01:15', '22:10']);
+  // у сам день зміни відбій за етапом, «рання зміна завтра» не показується
+  const q = planOn(cfg, d, '2026-12-21');
+  assert.deepEqual([q.wake, q.bed, q.early], ['06:25', '01:15', false]);
+  // ще вистачає сну — відбій не чіпаємо
+  const ok = planOn(cfg, withShiftWakes(cfg, {}, { '2026-12-21': '08:50' }), '2026-12-20');
+  assert.deepEqual([ok.bed, ok.early], ['01:15', false]);
+  // нічна зміна 23.12 18:00–06:00
+  const night = { kind: 'shift', time: '18:00', endTime: '06:00' };
+  assert.equal(isNightShift(night), true);
+  assert.equal(isNightShift({ kind: 'shift', time: '18:00', endTime: '01:00' }), false);
+  assert.equal(isNightShift({ kind: 'shift', time: '09:00', endTime: '18:00' }), false);
+  const n = withShiftWakes(cfg, {}, {}, ['2026-12-23']);
+  assert.equal(planOn(cfg, n, '2026-12-23').night, true);
+  assert.equal(planOn(cfg, n, '2026-12-24').recover, true);
+  const at = (date, h, m) => ({ date, minutes: h * 60 + m });
+  // ввечері 23.12 немає «приглуш світло» і «відбій», 24.12 немає «підйом»
+  assert.deepEqual(dueSleep(cfg, n, at('2026-12-23', 23, 20)), []);
+  assert.deepEqual(dueSleep(cfg, n, at('2026-12-24', 1, 2)), []);
+  assert.deepEqual(dueSleep(cfg, n, at('2026-12-24', 9, 3)), []);
+  // попередження перед ранньою зміною
+  const w = dueSleep(cfg, d, at('2026-12-20', 20, 58));
+  assert.deepEqual(w.map((x) => x.key), ['dim']);
+  assert.match(w[0].body, /06:25/);
+  assert.deepEqual(dueSleep(cfg, d, at('2026-12-20', 22, 42)).map((x) => x.key), ['bed']);
+});

@@ -7,6 +7,8 @@ export const STAGES = 4;
 export const WAKE_GRACE = 15;      // «встав вчасно»: допуск +15 хв
 export const CREATIVE_BEFORE = 45; // кінець творчості = відбій − 45 хв
 export const COFFEE_LAST = '15:00';
+export const NEED_DEFAULT = 450;   // скільки сну треба, хв (7 год 30 хв)
+export const needOf = (cfg) => (cfg && Number.isInteger(cfg.need) && cfg.need >= 360 && cfg.need <= 600 ? cfg.need : NEED_DEFAULT);
 export const NAP_LAST = '16:00';
 
 export const NOTIFS = [
@@ -62,25 +64,44 @@ export function stageOn(cfg, date) {
   return { week, idx };
 }
 
-/** План на дату: часи етапу + рання зміна (свій час підйому) */
+/**
+ * План на дату: часи етапу + рання зміна (свій час підйому).
+ * Відбій рахується від завтрашнього підйому: якщо завтра рання зміна і за етапом сну не вистачить,
+ * відбій зсувається раніше (підйом − скільки сну треба). Нічна зміна (night) і день після неї (recover) — без оцінки.
+ */
 export function planOn(cfg, days, date) {
   const st = stageOn(cfg, date);
   if (!st) return null;
   const s = stagesOf(cfg)[st.idx];
-  const day = days && days[date];
-  const shift = day && isTime(day.shift) ? day.shift : '';
-  return { ...st, ...s, planWake: s.wake, wake: shift || s.wake, shift };
+  const day = (days && days[date]) || {};
+  const shift = isTime(day.shift) ? day.shift : '';
+  const night = !!day.night, recover = !!day.recover;
+  let bed = s.bed, early = false, nextWake = '';
+  const nd = days && days[nextDate(date)];
+  if (!night && nd && isTime(nd.shift) && !nd.recover) {
+    const latest = toMin(nd.shift) + 1440 - needOf(cfg);
+    if (bedAbs(s.bed) > latest) { bed = fromMin(Math.floor(latest / 5) * 5); early = true; }
+    nextWake = nd.shift;
+  }
+  return { ...st, ...s, bed, creative: fromMin(toMin(bed) - CREATIVE_BEFORE), stageBed: s.bed,
+    planWake: s.wake, wake: shift || s.wake, shift, early, nextWake, night, recover };
 }
 
 /**
  * Робочі зміни → ранній підйом. shiftWakes: { 'YYYY-MM-DD': 'HH:MM' } (підйом, порахований із зміни).
  * Береться, лише якщо він раніше за підйом етапу; ручна «рання зміна» з журналу сну має перевагу.
+ * nights: дати нічних змін → та ніч (night) і наступний ранок (recover) без оцінки.
  */
-export function withShiftWakes(cfg, days, shiftWakes) {
+export function withShiftWakes(cfg, days, shiftWakes, nights = []) {
   const out = { ...(days || {}) };
+  for (const d of nights || []) {
+    out[d] = { ...(out[d] || {}), date: d, night: true };
+    const n = nextDate(d);
+    out[n] = { ...(out[n] || {}), date: n, recover: true };
+  }
   for (const [date, wake] of Object.entries(shiftWakes || {})) {
     if (!isTime(wake)) continue;
-    if (out[date] && isTime(out[date].shift)) continue;
+    if (out[date] && (isTime(out[date].shift) || out[date].recover)) continue;
     const p = planOn(cfg, {}, date);
     if (!p || toMin(wake) >= toMin(p.wake)) continue;
     out[date] = { ...(out[date] || {}), date, shift: wake, auto: true };
@@ -88,17 +109,24 @@ export function withShiftWakes(cfg, days, shiftWakes) {
   return out;
 }
 
+const EVENING = new Set(['dim', 'ideas', 'bed']);
+
 /** Сповіщення на сьогодні: [{key, at, title, body}] */
-export function sleepNotifs(plan) {
+export function sleepNotifs(plan, cfg) {
   if (!plan) return [];
-  return [
+  const need = needOf(cfg);
+  const dur = `${Math.floor(need / 60)} год${need % 60 ? ' ' + (need % 60) + ' хв' : ''}`;
+  const all = [
     { key: 'wake', at: plan.wake, title: 'Час вставати', body: `Підйом за планом — ${plan.wake}. Одразу на світло.` },
     { key: 'light', at: fromMin(toMin(plan.wake) + 5), title: 'Вийди на світло', body: '20 хвилин денного світла — так сон зсувається швидше.' },
     { key: 'coffee', at: '14:45', title: 'Кава — останній шанс', body: 'Після 15:00 уже без кави.' },
-    { key: 'dim', at: fromMin(toMin(plan.bed) - 120), title: 'Приглуш світло', body: 'До відбою 2 години: тепле світло, Night Shift.' },
+    { key: 'dim', at: fromMin(toMin(plan.bed) - 120), title: plan.early ? 'Завтра рання зміна' : 'Приглуш світло',
+      body: plan.early ? `Підйом о ${plan.nextWake}. Відбій сьогодні о ${plan.bed}, щоб поспати ${dur}. Приглуш світло.` : 'До відбою 2 години: тепле світло, Night Shift.' },
     { key: 'ideas', at: plan.creative, title: 'Час скинути ідеї', body: '5 хвилин — запиши все в «Нічні ідеї», далі тільки спокійні справи.' },
-    { key: 'bed', at: fromMin(toMin(plan.bed) - 15), title: 'Відбій через 15 хв', body: `Лягай о ${plan.bed}.` }
+    { key: 'bed', at: fromMin(toMin(plan.bed) - 15), title: 'Відбій через 15 хв',
+      body: plan.early ? `Лягай о ${plan.bed} — завтра підйом о ${plan.nextWake}.` : `Лягай о ${plan.bed}.` }
   ];
+  return all.filter((n) => !(plan.night && EVENING.has(n.key)) && !(plan.recover && (n.key === 'wake' || n.key === 'light')));
 }
 
 /**
@@ -106,11 +134,15 @@ export function sleepNotifs(plan) {
  * local: {date, minutes}; sent: {key: timestampMs}; now: ms
  */
 export function dueSleep(cfg, days, local, sent = {}, now = Date.now()) {
-  // нічні сповіщення після півночі ще належать до «вчорашнього» плану, але часи етапу ті самі
-  const plan = planOn(cfg, days, local.date) || planOn(cfg, days, prevDate(local.date));
-  if (!plan) return [];
+  // вечірні сповіщення після півночі належать до плану вчорашньої ночі
+  const today = planOn(cfg, days, local.date);
+  const prev = planOn(cfg, days, prevDate(local.date));
+  const list = [
+    ...sleepNotifs(today, cfg).filter((n) => !(EVENING.has(n.key) && toMin(n.at) < 720)),
+    ...sleepNotifs(prev, cfg).filter((n) => EVENING.has(n.key) && toMin(n.at) < 720)
+  ];
   const on = cfg.notif || {};
-  const out = sleepNotifs(plan).filter((n) => {
+  const out = list.filter((n) => {
     if (on[n.key] === false) return false;
     const diff = (local.minutes - toMin(n.at) + 1440) % 1440;
     if (!(diff <= 25 || diff >= 1440 - 7)) return false;
@@ -118,6 +150,10 @@ export function dueSleep(cfg, days, local, sent = {}, now = Date.now()) {
   });
   // «світло» не шлемо разом із «підйомом» — воно прийде наступним запуском
   return out.some((n) => n.key === 'wake') ? out.filter((n) => n.key !== 'light') : out;
+}
+export function nextDate(k) {
+  const [y, m, d] = k.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 }
 export function prevDate(k) {
   const [y, m, d] = k.split('-').map(Number);

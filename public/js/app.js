@@ -3,8 +3,8 @@ import { initSync, scheduleSync, syncNow, onSyncStatus, getUserId, adoptUserId }
 import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from './notify.js';
 import { openIntro, maybeShowIntro } from './intro.js';
 import * as M from './motion.js';
-import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes } from './sleepcore.js';
-import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
+import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf } from './sleepcore.js';
+import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, isNightShift, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
 
 /* ================= Дати ================= */
 const pad = (n) => String(n).padStart(2, '0');
@@ -801,10 +801,13 @@ function dayTimeline(date, timed, startI) {
   const rows = [];
   const p = sleepPlan(date);
   const rec = S.sleepDays[date] || {};
-  if (p) rows.push({ m: toMin(p.wake), html: `<div class="tl-plain${rec.wake ? ' done' : ''}"><b>Підйом</b><small>${rec.wake ? 'встав о ' + rec.wake : p.shift ? 'раніше через зміну' : 'за планом сну'}</small></div>`, cls: 'sleep' + (rec.wake ? ' done' : ''), time: p.wake });
+  if (p) rows.push({ m: toMin(p.wake), html: `<div class="tl-plain${rec.wake ? ' done' : ''}"><b>Підйом</b><small>${rec.wake ? 'встав о ' + rec.wake : p.recover ? 'після нічної зміни — без оцінки' : p.shift ? 'раніше через зміну' : 'за планом сну'}</small></div>`, cls: 'sleep' + (rec.wake ? ' done' : ''), time: p.wake });
   for (const t of S.shifts.filter((x) => x.date === date && !x.absence)) rows.push({ m: toMin(t.time), html: shiftCard(t, { i: i }), cls: 'work', time: t.time, end: t.endTime });
   for (const t of timed) rows.push({ m: toMin(t.time), html: taskRow(t, 0, { line: true }), cls: (t.done ? ' done' : '') + (isNow(t) ? ' now' : '') + (t.important ? ' imp' : ''), time: t.time, end: t.endTime, t });
-  if (p) rows.push({ m: bedAbsM(p.bed), html: `<div class="tl-plain"><b>Відбій</b><small>${p.shift ? 'рання зміна завтра' : fmtDur(sleepMinutes(p.bed, sleepPlan(addDays(date, 1))?.wake || p.wake)) + ' сну до підйому'}</small></div>`, cls: 'sleep', time: p.bed });
+  if (p && !p.night) {
+    const sl = fmtDur(sleepMinutes(p.bed, sleepPlan(addDays(date, 1))?.wake || p.wake)) + ' сну';
+    rows.push({ m: bedAbsM(p.bed), html: `<div class="tl-plain"><b>Відбій</b><small>${p.early ? `завтра зміна, підйом о ${p.nextWake} · ${sl}` : sl + ' до підйому'}</small></div>`, cls: 'sleep', time: p.bed });
+  }
   rows.sort((a, b) => a.m - b.m);
   if (!rows.length) return '';
   // кінець кожного пункту в хвилинах (нічна зміна — через північ)
@@ -1370,15 +1373,19 @@ async function refreshShiftReminders(placeId) {
 
 // Режим сну: ранній підйом з робочих змін
 function shiftWakes() {
-  const out = {};
+  const out = {}, nights = [];
   for (const t of S.shifts) {
     if (!isWork(t)) continue;
+    if (isNightShift(t)) { nights.push(t.date); continue; }
     const w = wakeForShift(t, placeOf(t));
     if (!out[t.date] || w < out[t.date]) out[t.date] = w;
   }
-  return out;
+  return { wakes: out, nights };
 }
-const sleepDaysAll = () => (sleepActive() ? withShiftWakes(S.sleepCfg, S.sleepDays, shiftWakes()) : S.sleepDays);
+const sleepDaysAll = () => { if (!sleepActive()) return S.sleepDays; const { wakes, nights } = shiftWakes(); return withShiftWakes(S.sleepCfg, S.sleepDays, wakes, nights); };
+// день, коли підйом/відбій не оцінюємо: нічна зміна або ранок після неї
+const excusedWake = (p) => !!(p && p.recover);
+const excusedBed = (p) => !!(p && p.night);
 
 // Картка зміни: кольорова смужка місця, години, коли виходити
 function shiftCard(t, { compact = false, i = 0 } = {}) {
@@ -1733,13 +1740,15 @@ function sleepSub(h, v, date) {
   const day = S.sleepDays[date] || {};
   const nextDay = S.sleepDays[addDays(date, 1)] || {};
   switch (h.sleep) {
-    case 'wake': return day.wake ? `о ${p.wake} · встав о <em>${day.wake}</em>` : `о ${p.wake}${p.shift ? ' · рання зміна' : ''}`;
+    case 'wake': if (p.recover) return day.wake ? `після нічної зміни · встав о <em>${day.wake}</em>` : 'після нічної зміни — без оцінки';
+      return day.wake ? `о ${p.wake} · встав о <em>${day.wake}</em>` : `о ${p.wake}${p.shift ? ' · рання зміна' : ''}`;
     case 'light': return `до ${fromMin(toMin(p.wake) + 30)}`;
     case 'coffee': return 'до 15:00';
     case 'nap': return 'до 20 хв, не після 16:00';
     case 'dim': return `з ${fromMin(toMin(p.bed) - 120)}`;
     case 'ideas': return `о ${p.creative}`;
-    case 'bed': return nextDay.bed ? `о ${p.bed} · ліг о <em>${nextDay.bed}</em>` : `о ${p.bed}`;
+    case 'bed': if (p.night) return 'нічна зміна — без оцінки';
+      return nextDay.bed ? `о ${p.bed} · ліг о <em>${nextDay.bed}</em>` : `о ${p.bed}${p.early ? ' · завтра рання зміна' : ''}`;
     case 'melatonin': return 'Тільки після консультації з лікарем';
   }
   return '';
@@ -1774,20 +1783,23 @@ function openSleepTimeSheet(h, date) {
   const start = (S.sleepDays[logDate] || {})[isWake ? 'wake' : 'bed'] || (date === S.today && near ? now : plan);
   openSheet(`
     <h2>${isWake ? 'О котрій встав?' : 'О котрій ліг?'}</h2>
-    <div class="amount-sub">${esc(hDate === S.today ? 'Сьогодні' : fmtLong.format(parseKey(hDate)))} · план <b>${plan}</b>${isWake && p.shift ? ' (рання зміна)' : ''} · вчасно до ${fromMin(toMin(plan) + WAKE_GRACE)}</div>
+    <div class="amount-sub">${esc(hDate === S.today ? 'Сьогодні' : fmtLong.format(parseKey(hDate)))} · план <b>${plan}</b>${isWake && p.shift ? ' (рання зміна)' : ''}${!isWake && p.early ? ' (завтра рання зміна)' : ''} · вчасно до ${fromMin(toMin(plan) + WAKE_GRACE)}</div>
     <div class="sleep-time"><input type="time" data-st value="${start}" aria-label="Час"></div>
     <div class="amount-status" data-verdict></div>
     <button class="btn primary block press" data-ok>Зберегти</button>
   `, (sheet) => {
     const inp = sheet.querySelector('[data-st]');
+    const excused = isWake ? excusedWake(p) : excusedBed(p);
     const verdict = () => {
       if (!isTime(inp.value)) return null;
+      if (excused) return 2;
       const late = isWake ? toMin(inp.value) - toMin(plan) : bedAbsM(inp.value) - bedAbsM(plan);
       return late <= WAKE_GRACE ? 2 : 0;
     };
     const paint = () => {
       const v = verdict();
-      sheet.querySelector('[data-verdict]').innerHTML = v === 2 ? '<b class="ok">Вчасно</b> · зараховано повністю'
+      sheet.querySelector('[data-verdict]').innerHTML = excused && v === 2 ? '<b class="ok">Нічна зміна</b> · без оцінки, зараховано'
+        : v === 2 ? '<b class="ok">Вчасно</b> · зараховано повністю'
         : v === 0 ? `Пізніше плану — не зараховано, але час запишу` : '';
     };
     inp.addEventListener('input', paint);
@@ -1897,26 +1909,42 @@ function openIdeaEdit(idea) {
 }
 
 function sleepHint(p) {
+  const out = [];
+  const need = fmtDur(needOf(S.sleepCfg));
   const y = sleepDaysAll()[addDays(S.today, -1)];
-  if (y && y.shift) return `Після ранньої зміни не відсипайся довше ніж до ${fromMin(toMin(p.planWake) + 60)}`;
-  const ws = shiftsOn(S.today).find(isWork);
-  if (p.shift && ws) return `Сьогодні зміна о ${ws.time} — підйом о ${p.shift}, вихід о ${leaveAt(ws, placeOf(ws))}`;
-  if (p.shift) return `Сьогодні рання зміна — підйом о ${p.shift}`;
-  return '';
+  if (p.night) out.push('Сьогодні нічна зміна — відбій сьогодні не оцінюється');
+  if (p.recover) out.push(`Після нічної зміни: відсипайся, але встань до 14:00, щоб увечері заснути. Відбій як зазвичай — ${p.bed}`);
+  else if (y && y.shift && !y.recover) out.push(`Після ранньої зміни не відсипайся довше ніж до ${fromMin(toMin(p.planWake) + 60)}`);
+  const ws = shiftsOn(S.today).find((t) => isWork(t) && !isNightShift(t));
+  if (p.shift && ws) out.push(`Сьогодні зміна о ${ws.time} — підйом о ${p.shift}, вихід о ${leaveAt(ws, placeOf(ws))}`);
+  else if (p.shift) out.push(`Сьогодні рання зміна — підйом о ${p.shift}`);
+  if (p.early) out.push(`Завтра підйом о ${p.nextWake} — ляж до ${p.bed}, щоб поспати ${need}`);
+  return out;
 }
 
+// дні після нічної зміни не рвуть серію і не рахуються
 function sleepStreak() {
   const h = sleepHabit('wake');
   if (!h) return 0;
-  let d = val(h.id, S.today) === 2 ? S.today : addDays(S.today, -1), n = 0;
-  while (val(h.id, d) === 2 && d >= S.sleepCfg.start) { n++; d = addDays(d, -1); }
+  const all = sleepDaysAll();
+  let d = val(h.id, S.today) === 2 || (all[S.today] || {}).recover ? S.today : addDays(S.today, -1), n = 0;
+  while (d >= S.sleepCfg.start) {
+    if ((all[d] || {}).recover) { d = addDays(d, -1); continue; }
+    if (val(h.id, d) !== 2) break;
+    n++; d = addDays(d, -1);
+  }
   return n;
 }
 function onTimeIn(from, to) {
   const h = sleepHabit('wake');
-  let n = 0;
-  for (let d = from; d <= to; d = addDays(d, 1)) if (h && val(h.id, d) === 2) n++;
-  return n;
+  const all = sleepDaysAll();
+  let n = 0, total = 0;
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    if ((all[d] || {}).recover || d < S.sleepCfg.start) continue;
+    total++;
+    if (h && val(h.id, d) === 2) n++;
+  }
+  return { n, total };
 }
 async function repeatSleepWeek() {
   const st = stageOn(S.sleepCfg, S.today);
@@ -1933,7 +1961,7 @@ function sleepChartHTML() {
   const pts = days.map((d) => {
     const p = sleepPlan(d);
     const w = (S.sleepDays[d] || {}).wake;
-    return { d, plan: p ? toMin(p.wake) : null, act: isTime(w) ? toMin(w) : null };
+    return { d, plan: p && !p.recover ? toMin(p.wake) : null, act: isTime(w) ? toMin(w) : null };
   });
   const vals = pts.flatMap((x) => [x.plan, x.act]).filter((x) => x != null);
   if (!pts.some((x) => x.act != null)) return `<div class="sc-empty">Тут зʼявиться графік, щойно запишеш, о котрій встав.</div>`;
@@ -1957,7 +1985,7 @@ function sleepChartHTML() {
     <g class="grid">${grid.join('')}</g>
     <path class="plan" d="${planPath}"/>
     <path class="act" d="${line}"/>
-    ${act.map(([cx, cy, p]) => `<circle class="${p.plan != null && p.act - p.plan <= WAKE_GRACE ? 'ok' : 'late'}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.4"/>`).join('')}
+    ${act.map(([cx, cy, p]) => `<circle class="${p.plan == null ? 'exc' : p.act - p.plan <= WAKE_GRACE ? 'ok' : 'late'}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.4"/>`).join('')}
     <g class="xl">${lbl}</g></svg>
     <div class="slegend"><span><i class="l-act"></i>Фактичний підйом</span><span><i class="l-plan"></i>План</span></div>`;
 }
@@ -1981,16 +2009,16 @@ function renderSleep(el) {
   let note = '';
   if (st && st.week >= 1 && st.idx > 0) {
     const ws = addDays(cfg.start, (st.week - 1) * 7);
-    const n = onTimeIn(ws, addDays(ws, 6));
+    const { n, total } = onTimeIn(ws, addDays(ws, 6));
     let asked = '';
     try { asked = localStorage.getItem('sleepRepeatAsked') || ''; } catch (e) { /* ок */ }
-    if (n < 5 && asked !== String(st.week)) {
-      note = `<div class="sl-note glass"><span>Вчасно минулого тижня: <b class="nw">${n} з 7</b></span>
+    if (n < total - 2 && asked !== String(st.week)) {
+      note = `<div class="sl-note glass"><span>Вчасно минулого тижня: <b class="nw">${n} з ${total}</b></span>
         <button class="sl-note-btn press" data-act="sleep-repeat">Повторити</button>
         <button class="sl-note-x" data-act="sleep-norepeat" data-w="${st.week}" aria-label="Ні, далі">${I.x}</button></div>`;
     }
   }
-  const hint = p ? sleepHint(p) : '';
+  const hints = p ? sleepHint(p) : [];
   const line = stages.map((sg, i) => `${i ? `<u class="${st && st.idx >= i ? 'y' : ''}"></u>` : ''}<i class="${st && st.idx > i ? 'y' : st && st.idx === i ? 'c' : ''}"></i>`).join('');
   let sum = 0, cnt = 0;
   for (let i = 0; i < 7; i++) { const r = S.sleepDays[addDays(S.today, -i)] || {}; const d = sleepMinutes(r.bed, r.wake); if (d != null) { sum += d; cnt++; } }
@@ -2002,7 +2030,7 @@ function renderSleep(el) {
     const f = !st ? 0 : st.idx > i ? 100 : st.idx === i ? (st.idx === STAGES - 1 && st.week >= STAGES ? 100 : Math.round(((dd % 7) + 1) / 7 * 100)) : 0;
     return `<span class="sl-seg"><i style="width:${f}%"></i></span>`;
   }).join('');
-  const onTime7 = onTimeIn(addDays(S.today, -6), S.today);
+  const ot7 = onTimeIn(addDays(S.today, -6), S.today);
   const avg = cnt ? Math.round(sum / cnt) : null;
   el.innerHTML = `
     ${headHTML({ eyebrow: (st ? `Етап ${st.idx + 1} з ${STAGES} · тиждень ${wk}` : 'Режим сну'), title: 'Режим сну',
@@ -2011,16 +2039,16 @@ function renderSleep(el) {
     <div class="col sticky">
     <div class="sl-hero">
       ${p ? `<div class="sl-big">
-        <span><small>Підйом</small><b>${p.wake}</b><em class="${p.shift ? 'work' : ''}">${p.shift ? 'раніше через зміну' : 'за планом'}</em></span>
-        <span><small>Відбій</small><b class="bed">${p.bed}</b><em>${avg != null ? fmtDur(avg) + ' сну' : 'світло до ' + fromMin(toMin(p.wake) + 30)}</em></span></div>`
+        <span><small>Підйом</small><b>${p.wake}</b><em class="${p.shift ? 'work' : ''}">${p.recover ? 'після нічної — без оцінки' : p.shift ? 'раніше через зміну' : 'за планом'}</em></span>
+        <span><small>Відбій</small><b class="bed">${p.night ? '—' : p.bed}</b><em class="${p.early ? 'work' : ''}">${p.night ? 'нічна зміна' : p.early ? 'раніше: завтра зміна' : avg != null ? fmtDur(avg) + ' сну' : 'світло до ' + fromMin(toMin(p.wake) + 30)}</em></span></div>`
       : `<div class="sl-hint">Програма почнеться ${esc(fmtLong.format(parseKey(cfg.start)))}.</div>`}
       <div class="sl-segs">${segs}</div>
       ${title !== `Етап ${st ? st.idx + 1 : 0} з ${STAGES}` ? `<div class="sl-hint">${esc(title)}</div>` : ''}
-      ${hint ? `<div class="sl-hint">${esc(hint)}</div>` : ''}
+      ${hints.map((h) => `<div class="sl-hint">${esc(h)}</div>`).join('')}
     </div>
     ${note}
     <div class="sl-stats">
-      <div class="hcard"><small>Вставав вчасно</small><b>${onTime7} <em>з 7 днів</em></b></div>
+      <div class="hcard"><small>Вставав вчасно</small><b>${ot7.n} <em>з ${ot7.total} ${plural(ot7.total, 'дня', 'днів', 'днів')}</em></b></div>
       <div class="hcard"><small>Поспіль</small><b>${streak} <em>${plural(streak, 'день', 'дні', 'днів')}</em></b></div>
     </div>
     ${sleepWeekHTML()}
@@ -2045,7 +2073,7 @@ function sleepWeekHTML() {
     const p = sleepPlan(d);
     const w = isTime(r.wake) ? r.wake : '';
     const diff = w && p ? toMin(w) - toMin(p.wake) : null;
-    const st = !w ? 'none' : diff != null && diff <= WAKE_GRACE ? 'ok' : p ? 'late' : 'none';
+    const st = !w || excusedWake(p) ? 'none' : diff != null && diff <= WAKE_GRACE ? 'ok' : p ? 'late' : 'none';
     // висота: план — на пунктирі (46 px з 72), раніше — нижче, пізніше — вище
     const h = !w ? 6 : Math.max(10, Math.min(70, 46 + (diff || 0) / 3));
     bars.push(`<button class="sbar ${st}${d === S.today ? ' today' : ''}" data-act="sleep-day" data-date="${d}" style="--h:${Math.round(h)}px;--i:${6 - i}" aria-label="${esc(fmtLong.format(parseKey(d)))}${w ? ', встав о ' + w : ', не записано'}"><i></i><small>${WD_SHORT[parseKey(d).getDay()]}</small></button>`);
@@ -2154,7 +2182,9 @@ function openSleepSetup() {
     <div class="amount-sub">4 тижні: щотижня підйом і відбій трохи раніше. Якщо твої часи інші — зсунь, етапи перерахуються рівномірно.</div>
     <div class="field-row">${tIn('curBed', 'Зараз засинаю')}${tIn('curWake', 'Зараз встаю')}</div>
     <div class="field-row">${tIn('tgtBed', 'Ціль: відбій')}${tIn('tgtWake', 'Ціль: підйом')}</div>
-    <div class="field"><label>Старт</label><input type="date" data-start value="${esc(c.start || S.today)}"></div>
+    <div class="field-row"><div class="field"><label>Старт</label><input type="date" data-start value="${esc(c.start || S.today)}"></div>
+      <div class="field"><label>Скільки сну треба</label><select data-need>${[390, 420, 450, 480, 510, 540].map((m) => `<option value="${m}"${m === needOf(c) ? ' selected' : ''}>${fmtDur(m)}</option>`).join('')}</select></div></div>
+    <div class="amount-sub">Перед ранньою зміною відбій зсунеться раніше, щоб поспати стільки. Нічні зміни й ранок після них не оцінюються.</div>
     <div class="sl-stages" data-prev></div>
     <div class="field"><label>${IBELL}Сповіщення</label></div>
     <div class="set-group">${NOTIFS.map(([k, l]) => `<div class="set-row"><div class="l"><b>${esc(l)}</b></div><button type="button" class="switch" role="switch" aria-checked="${notif[k]}" data-n="${k}" aria-label="${esc(l)}"></button></div>`).join('')}</div>
@@ -2174,7 +2204,8 @@ function openSleepSetup() {
     sheet.querySelector('[data-ok]').addEventListener('click', async () => {
       const patch = { active: true, start: sheet.querySelector('[data-start]').value || S.today, repeats: S.sleepCfg ? S.sleepCfg.repeats || 0 : 0,
         notif: Object.fromEntries([...sheet.querySelectorAll('[data-n]')].map((sw) => [sw.dataset.n, sw.getAttribute('aria-checked') === 'true'])),
-        melatonin: sheet.querySelector('[data-mel]').getAttribute('aria-checked') === 'true' };
+        melatonin: sheet.querySelector('[data-mel]').getAttribute('aria-checked') === 'true',
+        need: Number(sheet.querySelector('[data-need]').value) || needOf(null) };
       for (const k of Object.keys(SLEEP_DEFAULTS)) { const v = val2(k); if (!isTime(v)) { toast('Заповни всі часи'); return; } patch[k] = v; }
       if (S.sleepCfg && S.sleepCfg.start !== patch.start) patch.repeats = 0;
       const first = !active;

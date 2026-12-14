@@ -45,6 +45,9 @@ export function leaveAt(t, place) {
 }
 export const remindForShift = (t, place) => (isWork(t) ? fromMin(toMin(leaveAt(t, place)) - 10) : '');
 
+/** Нічна зміна: переходить через північ і закінчується після 02:00 — сон тієї ночі й підйом наступного ранку не оцінюємо */
+export const isNightShift = (t) => isWork(t) && toMin(t.endTime) < toMin(t.time) && toMin(t.endTime) >= 120;
+
 /** Підйом у день зміни: вихід мінус час на збори */
 export function wakeForShift(t, place) {
   if (!isWork(t)) return '';

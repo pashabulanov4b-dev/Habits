@@ -103,6 +103,7 @@ export function cleanJournal(j) {
 const SLEEP_RE = /^s-(cfg|d-\d{4}-\d{2}-\d{2}|i-[a-z0-9]{4,40})$/;
 const SLEEP_NOTIFS = ['wake', 'light', 'coffee', 'dim', 'ideas', 'bed'];
 const tm = (v) => (TIME_RE.test(v || '') ? v : '');
+const intS = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
 export function cleanSleep(r) {
   if (!r || !SLEEP_RE.test(r.id)) return null;
   const base = { id: r.id, updatedAt: num(r.updatedAt), deleted: !!r.deleted };
@@ -112,7 +113,7 @@ export function cleanSleep(r) {
     return { ...base, kind: 'cfg', active: !!r.active, start: DATE_RE.test(r.start) ? r.start : '',
       curBed: tm(r.curBed), curWake: tm(r.curWake), tgtBed: tm(r.tgtBed), tgtWake: tm(r.tgtWake),
       repeats: Number.isInteger(r.repeats) && r.repeats >= 0 && r.repeats < 50 ? r.repeats : 0,
-      notif, melatonin: !!r.melatonin };
+      notif, melatonin: !!r.melatonin, need: intS(r.need, 360, 600, 450) };
   }
   if (r.id.startsWith('s-d-')) {
     const date = r.id.slice(4);
