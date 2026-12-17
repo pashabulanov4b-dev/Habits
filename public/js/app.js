@@ -1915,14 +1915,13 @@ function sleepHint(p) {
   const out = [];
   const need = fmtDur(needOf(S.sleepCfg));
   const y = sleepDaysAll()[addDays(S.today, -1)];
-  if (p.offset && !p.recover) out.push(`Останні ранки були пізніші, тому план мʼякший за рівень на ${fmtMin(p.offset)}. Ціль рівня — підйом о ${p.levelWake}`);
   if (p.night) out.push('Сьогодні нічна зміна — відбій сьогодні не оцінюється');
   if (p.recover) out.push(`Після нічної зміни: відсипайся, але встань до 14:00, щоб увечері заснути. Відбій як зазвичай — ${p.bed}`);
   else if (y && y.shift && !y.recover) out.push(`Після ранньої зміни не відсипайся довше ніж до ${fromMin(toMin(p.planWake) + 60)}`);
   const ws = shiftsOn(S.today).find((t) => isWork(t) && !isNightShift(t));
   if (p.shift && ws) out.push(`Сьогодні зміна о ${ws.time} — підйом о ${p.shift}, вихід о ${leaveAt(ws, placeOf(ws))}`);
   else if (p.shift) out.push(`Сьогодні рання зміна — підйом о ${p.shift}`);
-  if (p.early) out.push(`Завтра підйом о ${p.nextWake} — ляж до ${p.bed}, щоб поспати ${need}`);
+  if (p.early) out.push(`Завтра підйом о ${p.nextWake}, тож сон — ${need}`);
   return out;
 }
 
@@ -2143,8 +2142,8 @@ function renderSleep(el) {
     <div class="col sticky">
     <div class="sl-hero">
       ${p ? `<div class="sl-big">
-        <span><small>Підйом</small><b>${p.wake}</b><em class="${p.shift ? 'work' : ''}">${p.recover ? 'після нічної — без оцінки' : p.shift ? 'раніше через зміну' : p.offset ? `рівень ${p.levelWake} + ${fmtMin(p.offset)}` : 'за планом'}</em></span>
-        <span><small>Відбій</small><b class="bed">${p.night ? '—' : p.bed}</b><em class="${p.early ? 'work' : ''}">${p.night ? 'нічна зміна' : p.early ? 'раніше: завтра зміна' : avg != null ? fmtDur(avg) + ' сну' : 'світло до ' + fromMin(toMin(p.wake) + 30)}</em></span></div>`
+        <span><small>Підйом</small><b>${p.wake}</b><em class="${p.shift ? 'work' : ''}">${p.recover ? 'після нічної — без оцінки' : p.shift ? 'раніше через зміну' : p.offset ? `ціль рівня ${p.levelWake}` : 'за планом'}</em></span>
+        <span><small>Відбій</small><b class="bed">${p.night ? '—' : p.bed}</b><em class="${p.early ? 'work' : ''}">${p.night ? 'нічна зміна' : p.early ? 'завтра зміна' : avg != null ? fmtDur(avg) + ' сну' : 'світло до ' + fromMin(toMin(p.wake) + 30)}</em></span></div>`
       : `<div class="sl-hint">Програма почнеться ${esc(fmtLong.format(parseKey(cfg.start)))}.</div>`}
       <div class="sl-segs">${segs}</div>
       ${lvl}
@@ -2221,10 +2220,15 @@ function openSleepLogSheet() {
       const nights = Array.from({ length: 7 }, (_, i) => sjNight(addDays(end, -i)));
       const from = addDays(end, -6);
       if (!sel || sel < from || sel > end) sel = (nights.find((n) => n.logged) || nights[0]).d;
-      const ranges = nights.flatMap((n) => [n.plan, n.sleep]).filter(Boolean);
+      const ranges = nights.filter((n) => n.logged).flatMap((n) => [n.plan, n.sleep]).filter(Boolean);
       const lo = ranges.length ? Math.min(...ranges.map((x) => x[0])) : 360, hi = ranges.length ? Math.max(...ranges.map((x) => x[1])) : 960;
       const pc = (m) => (m - lo) / (hi - lo) * 100;
       const span = (cls, [x, y]) => `<i class="${cls}" style="left:${pc(x).toFixed(2)}%;width:${(pc(y) - pc(x)).toFixed(2)}%"></i>`;
+      // сон у межах плану — світлий, після планового підйому — темніший
+      const sleepBar = ({ sleep: [x, y], plan }) => {
+        const cut = plan ? Math.max(0, Math.min(100, (plan[1] - x) / (y - x) * 100)) : 100;
+        return `<i class="sl" style="left:${pc(x).toFixed(2)}%;width:${(pc(y) - pc(x)).toFixed(2)}%;--cut:${cut.toFixed(1)}%"></i>`;
+      };
       const durs = nights.filter((n) => n.dur != null).map((n) => n.dur);
       const avg = durs.length ? Math.round(durs.reduce((x, y) => x + y, 0) / durs.length) : null;
       const n = nights.find((x) => x.d === sel);
@@ -2235,18 +2239,17 @@ function openSleepLogSheet() {
           <span><b>${esc(range)}</b><small>${avg == null ? 'ще немає записів' : 'середній сон ' + fmtDur(avg)}</small></span>
           <button class="press" data-go="7" aria-label="Наступний тиждень"${end < S.today ? '' : ' disabled'}>${I.right}</button></div>
         <div class="sj-week${anim ? ' anim' : ''}">
-          <div class="sj-hd" aria-hidden="true"><span></span><span>Відбій</span><span></span><span>Підйом</span></div>
-          ${nights.map((x, k) => `<button class="sj-r${x.d === sel ? ' on' : ''}" data-sel="${x.d}" style="--i:${k}" aria-pressed="${x.d === sel}" aria-label="${esc(fmtLong.format(parseKey(x.d)))}: ${x.logged ? `ліг ${x.bed || 'не записано'}, встав ${x.wake || 'не записано'}` : 'не записано'}">
-            <span class="dy"><b>${WD_SHORT[parseKey(x.d).getDay()]}</b><small>${parseKey(x.d).getDate()}</small></span>
-            <span class="hm">${x.bed || '—'}</span>
-            <span class="sj-bar">${x.plan ? span('pl', x.plan) : ''}${x.sleep ? span('sl', x.sleep) : ''}</span>
-            <span class="hm r">${x.wake || '—'}</span></button>`).join('')}
+          <div class="sj-hd" aria-hidden="true"><span></span><span>Відбій</span><span class="sj-leg"><span><i class="sl"></i>сон</span><span><i class="pl"></i>план</span></span><span>Підйом</span></div>
+          ${nights.map((x, k) => `<button class="sj-r${x.d === sel ? ' on' : ''}${x.logged ? '' : ' no'}" data-sel="${x.d}" style="--i:${k}" aria-pressed="${x.d === sel}" aria-label="${esc(fmtLong.format(parseKey(x.d)))}: ${x.logged ? `ліг ${x.bed || 'не записано'}, встав ${x.wake || 'не записано'}` : 'не записано'}">
+            <span class="dy"><b>${WD_SHORT[parseKey(x.d).getDay()]}</b> ${parseKey(x.d).getDate()}</span>
+            ${x.logged ? `<span class="hm">${x.bed || '—'}</span>
+            <span class="sj-bar">${x.plan ? span('pl', x.plan) : ''}${x.sleep ? sleepBar(x) : ''}</span>
+            <span class="hm r">${x.wake || '—'}</span>` : '<span class="nl">не записано</span>'}</button>`).join('')}
         </div>
-        <div class="sj-leg"><span><i class="sl"></i>твій сон</span><span><i class="pl"></i>план</span></div>
         <div class="sj-det"><div class="sj-dh"><b>${esc(cap(fmtLong.format(parseKey(sel))))}</b><button class="press" data-edit>${n.logged ? 'Змінити' : 'Записати'}</button></div>
-          <div class="sj-g"><span><small>Ліг</small><b>${n.bed || '—'}</b><em>${n.bedPlan ? 'план ' + n.bedPlan : 'без плану'}</em></span>
-            <span><small>Оцінка</small><b>${n.sc ? dec(n.sc.score) : '—'}</b><em>${n.recover ? 'після нічної' : n.dur != null ? fmtDur(n.dur) : 'не записано'}</em></span>
-            <span><small>Встав</small><b>${n.wake || '—'}</b><em>${n.wakePlan ? 'план ' + n.wakePlan + (n.shift ? ', зміна' : '') : 'без плану'}</em></span></div></div>`;
+          ${[['Сон', n.dur != null ? fmtDur(n.dur) : 'не записано'],
+            ['План', n.recover ? 'після нічної зміни, вільно' : n.bedPlan && n.wakePlan ? `${n.bedPlan} – ${n.wakePlan}${n.shift ? ', зміна' : ''}` : n.wakePlan ? 'підйом ' + n.wakePlan : 'немає'],
+            ...(n.sc ? [['Оцінка', `${dec(n.sc.score)} з 10`]] : [])].map(([k, v]) => `<div class="sj-l"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
       box.querySelectorAll('[data-sel]').forEach((b) => b.addEventListener('click', () => { sel = b.dataset.sel; anim = false; paint(); box.querySelector(`[data-sel="${sel}"]`).focus({ preventScroll: true }); }));
       box.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { end = addDays(end, Number(b.dataset.go)); sel = null; anim = true; paint(); }));
       box.querySelector('[data-edit]').addEventListener('click', () => openSleepDaySheet(sel));
