@@ -3,7 +3,7 @@ import { initSync, scheduleSync, syncNow, onSyncStatus, getUserId, adoptUserId }
 import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from './notify.js';
 import { openIntro, maybeShowIntro } from './intro.js';
 import * as M from './motion.js';
-import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf } from './sleepcore.js';
+import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX } from './sleepcore.js';
 import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, isNightShift, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
 
 /* ================= Дати ================= */
@@ -492,7 +492,7 @@ async function openSettings() {
     </div>
     <div class="gh">Сон</div>
     <div class="set-group">
-      <button class="set-row link" data-sleep-entry><div class="l"><b>Режим сну</b><span>${S.sleepCfg && S.sleepCfg.active ? 'Програма йде · тиждень ' + ((stageOn(S.sleepCfg, S.today) || { week: -1 }).week + 1) : '4 тижні, щоб засинати й вставати раніше'}</span></div>${I.right}</button>
+      <button class="set-row link" data-sleep-entry><div class="l"><b>Режим сну</b><span>${S.sleepCfg && S.sleepCfg.active ? (sleepPlan() ? `Рівень ${sleepPlan().idx + 1} з ${STAGES}` : 'Скоро старт') : '4 рівні, щоб засинати й вставати раніше'}</span></div>${I.right}</button>
     </div>
     <div class="gh">Claude</div>
     <div class="set-group">
@@ -1382,7 +1382,17 @@ function shiftWakes() {
   }
   return { wakes: out, nights };
 }
-const sleepDaysAll = () => { if (!sleepActive()) return S.sleepDays; const { wakes, nights } = shiftWakes(); return withShiftWakes(S.sleepCfg, S.sleepDays, wakes, nights); };
+// План кожного дня залежить від попередніх ночей, тому в межах одного рендеру рахуємо його раз
+let sleepMemo = null;
+function sleepCache() {
+  if (!sleepMemo) {
+    const { wakes, nights } = shiftWakes();
+    sleepMemo = { days: withShiftWakes(S.sleepCfg, S.sleepDays, wakes, nights), plans: new Map() };
+    queueMicrotask(() => { sleepMemo = null; });
+  }
+  return sleepMemo;
+}
+const sleepDaysAll = () => (sleepActive() ? sleepCache().days : S.sleepDays);
 // день, коли підйом/відбій не оцінюємо: нічна зміна або ранок після неї
 const excusedWake = (p) => !!(p && p.recover);
 const excusedBed = (p) => !!(p && p.night);
@@ -1697,14 +1707,21 @@ const SLEEP_HABITS = {
 const SLEEP_ORDER = ['wake', 'light', 'coffee', 'nap', 'dim', 'ideas', 'bed'];
 const sleepHabit = (key) => S.habits.find((h) => h.sleep === key);
 const sleepActive = () => !!(S.sleepCfg && S.sleepCfg.active);
-const sleepPlan = (date = S.today) => (sleepActive() ? planOn(S.sleepCfg, sleepDaysAll(), date) : null);
+function sleepPlan(date = S.today) {
+  if (!sleepActive()) return null;
+  const c = sleepCache();
+  if (!c.plans.has(date)) c.plans.set(date, planOn(S.sleepCfg, c.days, date));
+  return c.plans.get(date);
+}
 const nowHHMM = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const bedAbsM = (t) => { const m = toMin(t); return m < 12 * 60 ? m + 1440 : m; };
+const fmtMin = (m) => (m < 60 ? `${m} хв` : fmtDur(m));
 const fmtDur = (m) => (m == null ? '—' : `${Math.floor(m / 60)} год${m % 60 ? ' ' + (m % 60) + ' хв' : ''}`);
 
 async function putSleep(rec) {
   const r = { ...rec, updatedAt: Date.now(), dirty: true };
   await db.put('sleep', r);
+  sleepMemo = null;
   if (r.id === 's-cfg') S.sleepCfg = r.deleted ? null : r;
   else if (r.kind === 'day') { if (r.deleted) delete S.sleepDays[r.date]; else S.sleepDays[r.date] = r; }
   else { S.ideas = S.ideas.filter((x) => x.id !== r.id); if (!r.deleted) S.ideas.unshift(r); S.ideas.sort((a, b) => b.createdAt - a.createdAt); }
@@ -1719,7 +1736,7 @@ async function ensureSleepHabits() {
   for (const h of S.habits.filter((x) => x.sleep)) await deleteHabit(h.id);
 }
 
-// Підпис звички сну в списку: час береться з поточного етапу
+// Підпис звички сну в списку: час береться з плану на день
 function sleepSub(h, v, date) {
   const p = sleepPlan(date);
   if (!p) return h.sleep === 'melatonin' ? 'Тільки після консультації з лікарем' : '';
@@ -1898,6 +1915,7 @@ function sleepHint(p) {
   const out = [];
   const need = fmtDur(needOf(S.sleepCfg));
   const y = sleepDaysAll()[addDays(S.today, -1)];
+  if (p.offset && !p.recover) out.push(`Останні ранки були пізніші, тому план мʼякший за рівень на ${fmtMin(p.offset)}. Ціль рівня — підйом о ${p.levelWake}`);
   if (p.night) out.push('Сьогодні нічна зміна — відбій сьогодні не оцінюється');
   if (p.recover) out.push(`Після нічної зміни: відсипайся, але встань до 14:00, щоб увечері заснути. Відбій як зазвичай — ${p.bed}`);
   else if (y && y.shift && !y.recover) out.push(`Після ранньої зміни не відсипайся довше ніж до ${fromMin(toMin(p.planWake) + 60)}`);
@@ -1989,13 +2007,60 @@ function openMorningSheet(date = S.today) {
     q('[data-skip]').addEventListener('click', () => { markAsked(); closeSheet(); });
   });
 }
-async function repeatSleepWeek() {
-  const st = stageOn(S.sleepCfg, S.today);
-  if (!st || st.idx === 0) { toast('Це вже перший етап'); return; }
-  await saveSleepCfg({ repeats: (S.sleepCfg.repeats || 0) + 1 });
-  try { localStorage.setItem('sleepRepeatAsked', String(st.week)); } catch (e) { /* ок */ }
-  toast('Цей тиждень — знову попередній етап');
-  rerenderAnimated();
+// Рівень вручну: з сьогоднішнього дня, минулі дні лишаються з тим рівнем, що був
+async function setSleepLevel(lvl) {
+  const steps = (S.sleepCfg.steps || []).filter((x) => x.from !== S.today);
+  const from = S.today < S.sleepCfg.start ? S.sleepCfg.start : S.today;
+  await saveSleepCfg({ steps: [...steps.filter((x) => x.from !== from), { from, lvl }] });
+}
+
+const dec = (x) => x.toFixed(1).replace('.', ',');
+function scoreWord(x) {
+  return x >= 9 ? 'Точно за планом' : x >= 7.5 ? 'Майже за планом' : x >= 5.5 ? 'Режим тримається' : x >= 4 ? 'Режим хитається' : 'Режим збився';
+}
+const lateText = (m) => { if (m == null) return 'не записано'; const r = Math.round(m / 5) * 5; return r <= 5 ? 'за планом' : `на ${fmtMin(r)} пізніше`; };
+function sleepScore() {
+  // сьогоднішня ніч ще не записана — рахуємо 7 ночей до вчора
+  const last = isTime((S.sleepDays[S.today] || {}).wake) ? S.today : addDays(S.today, -1);
+  const days = sleepDaysAll();
+  return { last, now: scoreOn(S.sleepCfg, days, last), before: scoreOn(S.sleepCfg, days, addDays(last, -7)) };
+}
+function sleepScoreHTML() {
+  const { now, before } = sleepScore();
+  const n = now.nights.length;
+  const head = '<span class="ss-h"><b>Оцінка режиму</b><span>останні 7 ночей</span></span>';
+  if (now.score == null) {
+    const left = SCORE_MIN - n;
+    return `<button class="sl-score press" data-act="sleep-score">${head}<span class="ss-main"><span class="ss-num">—</span><span class="ss-txt"><b>Ще замало записів</b>
+      <span>Запиши ще ${left} ${plural(left, 'ніч', 'ночі', 'ночей')}, і зʼявиться оцінка</span></span></span></button>`;
+  }
+  const diff = before.score == null ? null : Math.round((now.score - before.score) * 10) / 10;
+  const sub = diff == null || n < now.total ? `Записано ${n} з ${now.total} ${plural(now.total, 'ночі', 'ночей', 'ночей')}`
+    : diff === 0 ? 'Так само, як тиждень тому' : `На ${dec(Math.abs(diff))} ${diff > 0 ? 'краще' : 'гірше'}, ніж тиждень тому`;
+  const scale = Array.from({ length: 10 }, (_, i) => `<i><u style="width:${Math.round(Math.max(0, Math.min(1, now.score - i)) * 100)}%;--i:${i}"></u></i>`).join('');
+  return `<button class="sl-score press" data-act="sleep-score" aria-label="Оцінка режиму ${dec(now.score)} з 10. ${scoreWord(now.score)}">${head}
+    <span class="ss-main"><span class="ss-num">${now.score === 10 ? '10' : dec(now.score)}</span><span class="ss-txt"><b>${scoreWord(now.score)}</b><span>${sub}</span></span></span>
+    <span class="ss-scale" aria-hidden="true">${scale}</span>
+    <span class="ss-rows"><span>Підйом<b>${lateText(now.wakeLate)}</b></span><span>Відбій<b>${lateText(now.bedLate)}</b></span></span></button>`;
+}
+function openScoreSheet() {
+  const { last } = sleepScore();
+  const days = sleepDaysAll();
+  const rows = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(last, -i);
+    if (d < S.sleepCfg.start) break;
+    const x = nightScore(S.sleepCfg, days, d);
+    const r = S.sleepDays[d] || {}, p = sleepPlan(d);
+    rows.push(`<button class="sl-row" data-day="${d}"><span class="d">${esc(d === S.today ? 'Сьогодні' : cap(fmtWdShortDate.format(parseKey(d))))}</span>
+      <span class="t">${r.wake ? `${r.wake}, план ${p ? p.wake : '—'}` : 'не записано'}</span><span class="dur sc">${x ? dec(x.score) : p && p.recover ? 'вільно' : '—'}</span></button>`);
+  }
+  openSheet(`<h2>Оцінка режиму</h2>
+    <div class="amount-sub">Наскільки ти тримався плану, від 1 до 10. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину.</div>
+    <div class="sl-list">${rows.join('')}</div>
+    <div class="amount-sub">План трохи підлаштовується під останні ранки, але не більше ніж на ${fmtMin(ADAPT_MAX)}. Новий рівень відкривають ${LEVEL_DAYS} ранків у межах самого рівня. Один зрив прогрес не скидає, два поспіль — скидають.</div>`, (sheet) => {
+    sheet.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => openSleepDaySheet(b.dataset.day)));
+  });
 }
 
 function sleepChartHTML() {
@@ -2038,58 +2103,55 @@ function renderSleep(el) {
   if (!sleepActive()) {
     el.innerHTML = `
       ${headHTML({ eyebrow: 'Сон', title: 'Режим сну', actions: settingsBtn() })}
-      <div class="empty glass"><span class="jbig sl">${IMOON}</span><h2>Перезапуск сну за 4 тижні</h2>
-        <p>Щотижня підйом і відбій зсуваються трохи раніше. Застосунок дасть кроки на кожен день, нагадуватиме про світло, каву й відбій і покаже прогрес.</p>
+      <div class="empty glass"><span class="jbig sl">${IMOON}</span><h2>Перезапуск сну за 4 рівні</h2>
+        <p>Тиждень вчасних ранків — і підйом з відбоєм зсуваються трохи раніше. Якщо режим злізе, план підлаштується. Застосунок нагадає про світло, каву й відбій.</p>
         <button class="btn primary press" data-act="sleep-setup">Налаштувати</button></div>`;
     return;
   }
-  const st = stageOn(cfg, S.today);
-  const stages = stagesOf(cfg);
   const p = sleepPlan();
-  const wk = st ? st.week + 1 : 0;
-  const title = !st ? 'Скоро старт' : st.idx === STAGES - 1 && wk > STAGES ? 'Ціль тримається' : `Етап ${st.idx + 1} з ${STAGES}`;
-  // пропозиція повторити етап — один рядок
+  const st = p;
+  const stages = stagesOf(cfg);
+  // поточний ранок уже записаний і зарахований → показуємо прогрес разом із ним
+  const nx = isTime((S.sleepDays[S.today] || {}).wake) ? stageOn(cfg, addDays(S.today, 1), sleepDaysAll()) : null;
+  const got = !st ? 0 : nx ? (nx.idx > st.idx ? LEVEL_DAYS : nx.got) : st.got;
+  // рівень явно зависокий: три ранки пізніше більш ніж на 3 години — запропонувати крок назад
   let note = '';
-  if (st && st.week >= 1 && st.idx > 0) {
-    const ws = addDays(cfg.start, (st.week - 1) * 7);
-    const { n, total } = onTimeIn(ws, addDays(ws, 6));
+  if (st && st.idx > 0 && st.drift > 180) {
     let asked = '';
-    try { asked = localStorage.getItem('sleepRepeatAsked') || ''; } catch (e) { /* ок */ }
-    if (n < total - 2 && asked !== String(st.week)) {
-      note = `<div class="sl-note glass"><span>Вчасно минулого тижня: <b class="nw">${n} з ${total}</b></span>
-        <button class="sl-note-btn press" data-act="sleep-repeat">Повторити</button>
-        <button class="sl-note-x" data-act="sleep-norepeat" data-w="${st.week}" aria-label="Ні, далі">${I.x}</button></div>`;
+    try { asked = localStorage.getItem('sleepBackAsked') || ''; } catch (e) { /* ок */ }
+    if (asked !== String(st.week)) {
+      note = `<div class="sl-note glass"><span>Рівень ${st.idx + 1} поки зарано</span>
+        <button class="sl-note-btn press" data-act="sleep-back">На рівень ${st.idx}</button>
+        <button class="sl-note-x" data-act="sleep-noback" data-w="${st.week}" aria-label="Ні, лишити">${I.x}</button></div>`;
     }
   }
   const hints = p ? sleepHint(p) : [];
-  const line = stages.map((sg, i) => `${i ? `<u class="${st && st.idx >= i ? 'y' : ''}"></u>` : ''}<i class="${st && st.idx > i ? 'y' : st && st.idx === i ? 'c' : ''}"></i>`).join('');
   let sum = 0, cnt = 0;
   for (let i = 0; i < 7; i++) { const r = S.sleepDays[addDays(S.today, -i)] || {}; const d = sleepMinutes(r.bed, r.wake); if (d != null) { sum += d; cnt++; } }
   const shifts = Object.values(S.sleepDays).filter((r) => r.shift && r.date >= S.today).length;
   const streak = sleepStreak();
-  // смужка етапів: пройдені — повні, поточний — заповнений на частку тижня
-  const segs = stages.map((sg, i) => {
-    const dd = Math.round((parseKey(S.today) - parseKey(cfg.start)) / 864e5);
-    const f = !st ? 0 : st.idx > i ? 100 : st.idx === i ? (st.idx === STAGES - 1 && st.week >= STAGES ? 100 : Math.round(((dd % 7) + 1) / 7 * 100)) : 0;
-    return `<span class="sl-seg"><i style="width:${f}%"></i></span>`;
-  }).join('');
+  // смужка рівнів: пройдені — повні, поточний — заповнений зарахованими ранками
+  const segs = stages.map((sg, i) => `<span class="sl-seg"><i style="width:${!st ? 0 : st.idx > i ? 100 : st.idx === i ? Math.round(got / LEVEL_DAYS * 100) : 0}%"></i></span>`).join('');
+  const top = st && st.idx === STAGES - 1;
+  const lvl = !st ? '' : `<div class="sl-lvl"><span>${top ? (got >= LEVEL_DAYS ? 'Ціль тримається' : 'Закріпити ціль') : got >= LEVEL_DAYS ? `Завтра рівень ${st.idx + 2}` : `До рівня ${st.idx + 2}`}</span><b>${got} з ${LEVEL_DAYS} ранків</b></div>`;
   const ot7 = onTimeIn(addDays(S.today, -6), S.today);
   const avg = cnt ? Math.round(sum / cnt) : null;
   el.innerHTML = `
-    ${headHTML({ eyebrow: (st ? `Етап ${st.idx + 1} з ${STAGES} · тиждень ${wk}` : 'Режим сну'), title: 'Режим сну',
+    ${headHTML({ eyebrow: (st ? `Рівень ${st.idx + 1} з ${STAGES}` : 'Скоро старт'), title: 'Режим сну',
       actions: `<button class="icon-btn glass press" data-act="sleep-setup" aria-label="Налаштування режиму сну">${I.gear}</button>` })}
     <div class="cols">
     <div class="col sticky">
     <div class="sl-hero">
       ${p ? `<div class="sl-big">
-        <span><small>Підйом</small><b>${p.wake}</b><em class="${p.shift ? 'work' : ''}">${p.recover ? 'після нічної — без оцінки' : p.shift ? 'раніше через зміну' : 'за планом'}</em></span>
+        <span><small>Підйом</small><b>${p.wake}</b><em class="${p.shift ? 'work' : ''}">${p.recover ? 'після нічної — без оцінки' : p.shift ? 'раніше через зміну' : p.offset ? `рівень ${p.levelWake} + ${fmtMin(p.offset)}` : 'за планом'}</em></span>
         <span><small>Відбій</small><b class="bed">${p.night ? '—' : p.bed}</b><em class="${p.early ? 'work' : ''}">${p.night ? 'нічна зміна' : p.early ? 'раніше: завтра зміна' : avg != null ? fmtDur(avg) + ' сну' : 'світло до ' + fromMin(toMin(p.wake) + 30)}</em></span></div>`
       : `<div class="sl-hint">Програма почнеться ${esc(fmtLong.format(parseKey(cfg.start)))}.</div>`}
       <div class="sl-segs">${segs}</div>
-      ${title !== `Етап ${st ? st.idx + 1 : 0} з ${STAGES}` ? `<div class="sl-hint">${esc(title)}</div>` : ''}
+      ${lvl}
       ${hints.map((h) => `<div class="sl-hint">${esc(h)}</div>`).join('')}
     </div>
     ${note}
+    ${st ? sleepScoreHTML() : ''}
     <div class="sl-stats">
       <div class="hcard"><small>Вставав вчасно</small><b>${ot7.n} <em>з ${ot7.total} ${plural(ot7.total, 'дня', 'днів', 'днів')}</em></b></div>
       <div class="hcard"><small>Поспіль</small><b>${streak} <em>${plural(streak, 'день', 'дні', 'днів')}</em></b></div>
@@ -2104,7 +2166,6 @@ function renderSleep(el) {
     </div>
     </div>
     </div>`;
-  M.pulse(el.querySelector('.sl-line i.c'));
 }
 // Календар сну: останні 7 днів — коли встав (і скільки спав); вчасно — зелений, пізно — бурштиновий
 function sleepWeekHTML() {
@@ -2221,7 +2282,7 @@ function openSleepSetup() {
   const tIn = (k, label) => `<div class="field"><label>${label}</label><input type="time" data-c="${k}" value="${esc(c[k])}"></div>`;
   openSheet(`
     <h2>Режим сну</h2>
-    <div class="amount-sub">4 тижні: щотижня підйом і відбій трохи раніше. Якщо твої часи інші — зсунь, етапи перерахуються рівномірно.</div>
+    <div class="amount-sub">4 рівні, кожен трохи раніше. Наступний відкриють 7 ранків у межах рівня. Якщо твої часи інші — зсунь, рівні перерахуються.</div>
     <div class="field-row">${tIn('curBed', 'Зараз засинаю')}${tIn('curWake', 'Зараз встаю')}</div>
     <div class="field-row">${tIn('tgtBed', 'Ціль: відбій')}${tIn('tgtWake', 'Ціль: підйом')}</div>
     <div class="field-row"><div class="field"><label>Старт</label><input type="date" data-start value="${esc(c.start || S.today)}"></div>
@@ -2236,18 +2297,18 @@ function openSleepSetup() {
     const val2 = (k) => sheet.querySelector(`[data-c="${k}"]`).value;
     const paint = () => {
       const cfg = {}; Object.keys(SLEEP_DEFAULTS).forEach((k) => { cfg[k] = val2(k); });
-      sheet.querySelector('[data-prev]').innerHTML = stagesOf(cfg).map((s, i) => `<div class="sl-stage"><small>Етап ${i + 1}${i === STAGES - 1 ? '+' : ''}</small><b>${s.wake}</b><span>${s.bed}</span></div>`).join('');
+      sheet.querySelector('[data-prev]').innerHTML = stagesOf(cfg).map((s, i) => `<div class="sl-stage"><small>Рівень ${i + 1}</small><b>${s.wake}</b><span>${s.bed}</span></div>`).join('');
     };
     sheet.querySelectorAll('[data-c]').forEach((i) => i.addEventListener('input', paint));
     sheet.querySelectorAll('.switch').forEach((sw) => sw.addEventListener('click', () => sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked') !== 'true'))));
     paint();
     sheet.querySelector('[data-ok]').addEventListener('click', async () => {
-      const patch = { active: true, start: sheet.querySelector('[data-start]').value || S.today, repeats: S.sleepCfg ? S.sleepCfg.repeats || 0 : 0,
+      const patch = { active: true, start: sheet.querySelector('[data-start]').value || S.today, steps: S.sleepCfg ? S.sleepCfg.steps || [] : [],
         notif: Object.fromEntries([...sheet.querySelectorAll('[data-n]')].map((sw) => [sw.dataset.n, sw.getAttribute('aria-checked') === 'true'])),
         melatonin: false,
         need: Number(sheet.querySelector('[data-need]').value) || needOf(null) };
       for (const k of Object.keys(SLEEP_DEFAULTS)) { const v = val2(k); if (!isTime(v)) { toast('Заповни всі часи'); return; } patch[k] = v; }
-      if (S.sleepCfg && S.sleepCfg.start !== patch.start) patch.repeats = 0;
+      if (S.sleepCfg && S.sleepCfg.start !== patch.start) patch.steps = [];
       const first = !active;
       await saveSleepCfg(patch);
       await ensureSleepHabits();
@@ -2321,10 +2382,15 @@ views.addEventListener('click', async (e) => {
     await markSleepHabit(hb, S.today, nextVal(prevVal));
   } else if (act === 'sleep-setup') {
     openSleepSetup();
-  } else if (act === 'sleep-repeat') {
-    await repeatSleepWeek();
-  } else if (act === 'sleep-norepeat') {
-    try { localStorage.setItem('sleepRepeatAsked', t.dataset.w); } catch (err) { /* ок */ }
+  } else if (act === 'sleep-score') {
+    openScoreSheet();
+  } else if (act === 'sleep-back') {
+    const lv = Math.max(0, (sleepPlan()?.idx || 0) - 1);
+    await setSleepLevel(lv);
+    toast(`Тепер рівень ${lv + 1}`);
+    rerenderAnimated();
+  } else if (act === 'sleep-noback') {
+    try { localStorage.setItem('sleepBackAsked', t.dataset.w); } catch (err) { /* ок */ }
     rerender();
   } else if (act === 'sleep-log') {
     openSleepLogSheet();

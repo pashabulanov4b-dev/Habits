@@ -113,6 +113,7 @@ export function cleanSleep(r) {
     return { ...base, kind: 'cfg', active: !!r.active, start: DATE_RE.test(r.start) ? r.start : '',
       curBed: tm(r.curBed), curWake: tm(r.curWake), tgtBed: tm(r.tgtBed), tgtWake: tm(r.tgtWake),
       repeats: Number.isInteger(r.repeats) && r.repeats >= 0 && r.repeats < 50 ? r.repeats : 0,
+      steps: (Array.isArray(r.steps) ? r.steps : []).filter((x) => x && DATE_RE.test(x.from) && Number.isInteger(x.lvl) && x.lvl >= 0 && x.lvl <= 3).slice(-60).map((x) => ({ from: x.from, lvl: x.lvl })),
       notif, melatonin: !!r.melatonin, need: intS(r.need, 360, 600, 450) };
   }
   if (r.id.startsWith('s-d-')) {

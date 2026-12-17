@@ -153,7 +153,7 @@ test('щоденник: власні записи і позначка «в що�
   assert.equal(cleanTask({ id: 't-imp2', date: '2026-10-12' }).important, false);
 });
 
-import { stagesOf, stageOn, planOn, dueSleep, sleepMinutes } from '../public/js/sleepcore.js';
+import { stagesOf, stageOn, planOn, dueSleep, sleepMinutes, scoreOn, nightScore } from '../public/js/sleepcore.js';
 import { cleanSleep } from '../api/_lib/merge.js';
 
 test('режим сну: етапи за замовчуванням і перерахунок', () => {
@@ -165,15 +165,50 @@ test('режим сну: етапи за замовчуванням і пере�
   assert.deepEqual(u.map((s) => [s.wake, s.bed]), [['08:30', '00:30'], ['08:00', '00:00'], ['07:30', '23:30'], ['07:00', '23:00']]);
 });
 
-test('режим сну: тижні, повтор тижня, рання зміна', () => {
-  const cfg = { active: true, start: '2026-10-12', repeats: 0 };
+const logOf = (from, wakes) => Object.fromEntries(wakes.map((w, i) => { const d = new Date(Date.parse(from) + i * 864e5).toISOString().slice(0, 10); return [d, { date: d, wake: w || '' }]; }));
+
+test('режим сну: рівень відкривають 7 ранків у межах рівня', () => {
+  const cfg = { active: true, start: '2026-10-12' }; // рівень 1 — підйом 10:30
   assert.equal(stageOn(cfg, '2026-10-11'), null);
-  assert.deepEqual(stageOn(cfg, '2026-10-18'), { week: 0, idx: 0 });
-  assert.deepEqual(stageOn(cfg, '2026-10-19'), { week: 1, idx: 1 });
-  assert.equal(stageOn({ ...cfg, repeats: 1 }, '2026-10-19').idx, 0);
-  assert.equal(stageOn(cfg, '2026-12-30').idx, 3);
+  // час сам по собі рівень не піднімає
+  assert.deepEqual(stageOn(cfg, '2026-12-30', {}), { week: 11, idx: 0, got: 0 });
+  const ok7 = logOf('2026-10-12', Array(7).fill('10:40'));
+  assert.equal(stageOn(cfg, '2026-10-18', ok7).got, 6);
+  assert.deepEqual(stageOn(cfg, '2026-10-19', ok7), { week: 1, idx: 1, got: 0 });
+  // один зрив не скидає, але й не рахується; два поспіль — з нуля
+  assert.equal(stageOn(cfg, '2026-10-18', logOf('2026-10-12', ['10:30', '10:30', '10:30', '13:00', '10:30', '10:30'])).got, 5);
+  assert.equal(stageOn(cfg, '2026-10-18', logOf('2026-10-12', ['10:30', '10:30', '10:30', '13:00', '', '10:30'])).got, 1);
+  // ранок у межах помʼякшеного плану, але не рівня, не зараховується
+  assert.equal(stageOn(cfg, '2026-10-19', logOf('2026-10-12', Array(7).fill('11:30'))).got, 0);
+  // рівень вручну
+  const back = { ...cfg, steps: [{ from: '2026-10-21', lvl: 0 }] };
+  assert.equal(stageOn(back, '2026-10-20', ok7).idx, 1);
+  assert.equal(stageOn(back, '2026-10-21', ok7).idx, 0);
   const p = planOn(cfg, { '2026-10-13': { shift: '06:00' } }, '2026-10-13');
   assert.deepEqual([p.wake, p.planWake, p.bed], ['06:00', '10:30', '02:30']);
+});
+
+test('режим сну: план підлаштовується трохи й повертається до рівня', () => {
+  const cfg = { active: true, start: '2026-10-12' };
+  const plan = (w) => { const d = logOf('2026-10-12', w); const p = planOn(cfg, d, new Date(Date.parse('2026-10-12') + w.length * 864e5).toISOString().slice(0, 10)); return [p.wake, p.bed, p.offset]; };
+  assert.deepEqual(plan(['11:30', '11:30', '11:30']), ['11:00', '03:00', 30]);   // половина запізнення
+  assert.deepEqual(plan(['15:19', '14:20', '17:20']), ['12:00', '04:00', 90]);   // не більше 90 хв
+  assert.deepEqual(plan(['10:30', '14:00', '10:35']), ['10:30', '02:30', 0]);    // один зрив план не рушить
+  assert.deepEqual(plan(['14:00', '14:00', '14:00', '10:30', '10:30']), ['10:30', '02:30', 0]);
+  assert.deepEqual(plan(['14:00', '', '', '', '', '', '']), ['10:30', '02:30', 0]); // старе забувається
+});
+
+test('режим сну: оцінка 1–10', () => {
+  const cfg = { active: true, start: '2026-10-12' };
+  const full = (w, b) => { const d = logOf('2026-10-12', Array(7).fill(w)); for (const r of Object.values(d)) r.bed = b; return d; };
+  assert.equal(scoreOn(cfg, full('10:30', '02:30'), '2026-10-18').score, 10);
+  assert.equal(scoreOn(cfg, full('18:00', '09:00'), '2026-10-18').score, 1);
+  const few = logOf('2026-10-12', ['10:30', '10:30']);
+  assert.equal(scoreOn(cfg, few, '2026-10-18').score, null);
+  assert.equal(nightScore(cfg, few, '2026-10-12').score, 10);  // відбій не записано — лише підйом
+  assert.equal(nightScore(cfg, { ...few, '2026-10-13': { wake: '15:00', recover: true } }, '2026-10-13'), null);
+  // раніше за план — не штраф
+  assert.equal(scoreOn(cfg, full('07:00', '23:00'), '2026-10-18').score, 10);
 });
 
 test('режим сну: сповіщення вчасно, один раз, вимикаються окремо', () => {
@@ -189,7 +224,8 @@ test('режим сну: сповіщення вчасно, один раз, в�
 });
 
 test('режим сну: очищення записів', () => {
-  const c = cleanSleep({ id: 's-cfg', active: true, start: '2026-10-12', curBed: '03:00', notif: { coffee: false }, repeats: 2 });
+  const c = cleanSleep({ id: 's-cfg', active: true, start: '2026-10-12', curBed: '03:00', notif: { coffee: false }, repeats: 2, steps: [{ from: '2026-10-20', lvl: 1 }, { from: 'x', lvl: 1 }, { from: '2026-10-21', lvl: 9 }] });
+  assert.deepEqual(c.steps, [{ from: '2026-10-20', lvl: 1 }]);
   assert.deepEqual([c.active, c.curBed, c.notif.coffee, c.notif.wake, c.repeats], [true, '03:00', false, true, 2]);
   assert.equal(cleanSleep({ id: 's-d-2026-10-13', wake: '10:41', bed: '25:00' }).bed, '');
   assert.equal(cleanSleep({ id: 's-x' }), null);
@@ -233,7 +269,7 @@ test('робочі зміни: очищення, години, перерва, �
 });
 
 test('рання зміна зсуває підйом у режимі сну, але не пізніший', () => {
-  const cfg = { active: true, start: '2026-12-01' }; // етап 2 — підйом 09:45
+  const cfg = { active: true, start: '2026-12-01', steps: [{ from: '2026-12-01', lvl: 1 }] }; // рівень 2 — підйом 09:45
   const d = withShiftWakes(cfg, {}, { '2026-12-11': '05:55', '2026-12-12': '10:30' });
   assert.equal(d['2026-12-11'].shift, '05:55');
   assert.equal(d['2026-12-12'], undefined);
@@ -273,7 +309,7 @@ test('MCP: initialize, add_task, add_shift, list_schedule, update/delete', async
 import { isNightShift } from '../public/js/workcore.js';
 
 test('режим сну: перед ранньою зміною відбій раніше, нічна зміна без оцінки', () => {
-  const cfg = { active: true, start: '2026-12-01', need: 450 }; // етап 3: підйом 09:00, відбій 01:15
+  const cfg = { active: true, start: '2026-12-01', need: 450, steps: [{ from: '2026-12-01', lvl: 2 }] }; // рівень 3: підйом 09:00, відбій 01:15
   // завтра зміна, підйом 06:25 → відбій не пізніше 22:55
   const d = withShiftWakes(cfg, {}, { '2026-12-21': '06:25' });
   const p = planOn(cfg, d, '2026-12-20');

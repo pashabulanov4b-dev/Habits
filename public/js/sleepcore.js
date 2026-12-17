@@ -56,23 +56,63 @@ function pick(cfg) {
   return o;
 }
 
-/** Номер тижня програми (0…) і етап (0…3) на дату; null — програма ще не почалась / вимкнена */
-export function stageOn(cfg, date) {
-  if (!cfg || !cfg.active || !cfg.start || date < cfg.start) return null;
-  const week = Math.floor(daysBetween(cfg.start, date) / 7);
-  const idx = Math.min(STAGES - 1, Math.max(0, week - (cfg.repeats || 0)));
-  return { week, idx };
+// ---------- рівні й адаптація ----------
+export const LEVEL_DAYS = 7;       // стільки ранків у межах рівня відкривають наступний
+export const ADAPT_MAX = 90;       // план відступає від рівня не більше ніж на стільки хвилин
+const ADAPT_LOOK = 5;              // дивимось на останні 5 днів…
+const ADAPT_N = 3;                 // …і беремо з них до 3 записаних ранків
+const median = (a) => { const x = [...a].sort((m, n) => m - n), h = x.length >> 1; return x.length % 2 ? x[h] : (x[h - 1] + x[h]) / 2; };
+
+/**
+ * Проходить програму день за днем. at(date) — стан на ранок date (дати — лише за зростанням):
+ *  idx — рівень (0…3), got — зараховані ранки, offset — на скільки хвилин план сьогодні мʼякший за рівень.
+ * Ранок зараховано, якщо підйом не пізніше часу САМОГО РІВНЯ + 15 хв (не помʼякшеного плану), тому послаблення не наближає наступний рівень.
+ * Один зрив прогрес не скидає, два поспіль (або два незаписані дні) — скидають. Ранок після нічної зміни не рахується.
+ * cfg.steps: [{from, lvl}] — рівень, вибраний вручну з певної дати.
+ */
+function walker(cfg, days) {
+  if (!cfg || !cfg.active || !cfg.start) return null;
+  const stages = stagesOf(cfg);
+  const steps = new Map((cfg.steps || []).map((x) => [x.from, x.lvl]));
+  let d = cfg.start, n = 0, idx = 0, got = 0, miss = 0, recent = [];
+  const enter = () => { if (steps.has(d)) { idx = Math.min(STAGES - 1, Math.max(0, steps.get(d))); got = 0; miss = 0; } };
+  const feed = (r) => {
+    if (r && r.recover) return;
+    const lvl = toMin(stages[idx].wake);
+    const ok = !!(r && isTime(r.wake)) && toMin(r.wake) - Math.max(lvl, isTime(r.shift) ? toMin(r.shift) : 0) <= WAKE_GRACE;
+    // медіана з трьох: один вимушений ранній підйом (чи один зрив) план не зрушить
+    if (r && isTime(r.wake)) { recent.push({ n, wake: toMin(r.wake) }); recent = recent.slice(-ADAPT_N); }
+    if (ok) { got = Math.min(LEVEL_DAYS, got + 1); miss = 0; } else if (++miss >= 2) got = 0;
+    if (got >= LEVEL_DAYS && idx < STAGES - 1) { idx++; got = 0; miss = 0; }
+  };
+  enter();
+  return {
+    at(date) {
+      if (date < cfg.start) return null;
+      while (d < date) { feed(days && days[d]); d = nextDate(d); n++; enter(); }
+      const late = recent.filter((x) => n - x.n <= ADAPT_LOOK).map((x) => Math.max(0, x.wake - toMin(stages[idx].wake)));
+      const drift = late.length ? Math.round(median(late)) : 0;
+      return { week: Math.floor(n / 7), idx, got, drift, offset: drift > WAKE_GRACE ? Math.min(ADAPT_MAX, round5(drift / 2)) : 0, stage: stages[idx] };
+    }
+  };
+}
+/** Рівень на ранок дати; null — програма ще не почалась / вимкнена */
+export function stageOn(cfg, date, days) {
+  const w = walker(cfg, days), s = w && w.at(date);
+  return s ? { week: s.week, idx: s.idx, got: s.got } : null;
 }
 
 /**
- * План на дату: часи етапу + рання зміна (свій час підйому).
+ * План на дату: часи рівня, помʼякшені за останніми ночами (offset), + рання зміна (свій час підйому).
  * Відбій рахується від завтрашнього підйому: якщо завтра рання зміна і за етапом сну не вистачить,
  * відбій зсувається раніше (підйом − скільки сну треба). Нічна зміна (night) і день після неї (recover) — без оцінки.
  */
 export function planOn(cfg, days, date) {
-  const st = stageOn(cfg, date);
-  if (!st) return null;
-  const s = stagesOf(cfg)[st.idx];
+  const w = walker(cfg, days), st = w && w.at(date);
+  return st ? planFrom(cfg, days, date, st) : null;
+}
+function planFrom(cfg, days, date, { stage, ...st }) {
+  const s = { wake: fromMin(toMin(stage.wake) + st.offset), bed: fromMin(toMin(stage.bed) + st.offset) };
   const day = (days && days[date]) || {};
   const shift = isTime(day.shift) ? day.shift : '';
   const night = !!day.night, recover = !!day.recover;
@@ -83,13 +123,13 @@ export function planOn(cfg, days, date) {
     if (bedAbs(s.bed) > latest) { bed = fromMin(Math.floor(latest / 5) * 5); early = true; }
     nextWake = nd.shift;
   }
-  return { ...st, ...s, bed, creative: fromMin(toMin(bed) - CREATIVE_BEFORE), stageBed: s.bed,
+  return { ...st, levelWake: stage.wake, levelBed: stage.bed, bed, creative: fromMin(toMin(bed) - CREATIVE_BEFORE), stageBed: s.bed,
     planWake: s.wake, wake: shift || s.wake, shift, early, nextWake, night, recover };
 }
 
 /**
  * Робочі зміни → ранній підйом. shiftWakes: { 'YYYY-MM-DD': 'HH:MM' } (підйом, порахований із зміни).
- * Береться, лише якщо він раніше за підйом етапу; ручна «рання зміна» з журналу сну має перевагу.
+ * Береться, лише якщо він раніше за запланований підйом; ручна «рання зміна» з журналу сну має перевагу.
  * nights: дати нічних змін → та ніч (night) і наступний ранок (recover) без оцінки.
  */
 export function withShiftWakes(cfg, days, shiftWakes, nights = []) {
@@ -99,11 +139,13 @@ export function withShiftWakes(cfg, days, shiftWakes, nights = []) {
     const n = nextDate(d);
     out[n] = { ...(out[n] || {}), date: n, recover: true };
   }
-  for (const [date, wake] of Object.entries(shiftWakes || {})) {
+  // за зростанням дат: план кожного дня залежить від попередніх
+  const w = walker(cfg, out);
+  for (const [date, wake] of Object.entries(shiftWakes || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     if (!isTime(wake)) continue;
     if (out[date] && (isTime(out[date].shift) || out[date].recover)) continue;
-    const p = planOn(cfg, {}, date);
-    if (!p || toMin(wake) >= toMin(p.wake)) continue;
+    const st = w && w.at(date);
+    if (!st || toMin(wake) >= toMin(st.stage.wake) + st.offset) continue;
     out[date] = { ...(out[date] || {}), date, shift: wake, auto: true };
   }
   return out;
@@ -167,4 +209,35 @@ export function sleepMinutes(bed, wake) {
   let d = toMin(wake) - toMin(bed);
   if (d <= 0) d += 1440;
   return d > 20 * 60 ? null : d;
+}
+
+// ---------- оцінка режиму 1–10 ----------
+export const SCORE_MIN = 3;        // менше записаних ночей — оцінки ще немає
+const SCORE_ZERO = 180;            // запізнення на 3 год і більше — нуль за цю частину
+const part = (late) => (late <= WAKE_GRACE ? 1 : Math.max(0, 1 - (late - WAKE_GRACE) / (SCORE_ZERO - WAKE_GRACE)));
+
+/** Одна ніч: наскільки підйом (60%) і відбій (40%) збіглися з планом. null — не записано або після нічної зміни. */
+export function nightScore(cfg, days, date) {
+  const r = days && days[date];
+  const p = planOn(cfg, days, date);
+  if (!p || p.recover || !r || !isTime(r.wake)) return null;
+  const wakeLate = Math.max(0, toMin(r.wake) - toMin(p.wake));
+  const prev = planOn(cfg, days, prevDate(date));
+  const bedLate = prev && !prev.night && isTime(r.bed) ? Math.max(0, bedAbs(r.bed) - bedAbs(prev.bed)) : null;
+  const x = bedLate == null ? part(wakeLate) : 0.6 * part(wakeLate) + 0.4 * part(bedLate);
+  return { date, score: 1 + 9 * x, wakeLate, bedLate };
+}
+/** Оцінка за 7 ночей, що закінчуються датою to: {score|null, nights, total, wakeLate, bedLate} */
+export function scoreOn(cfg, days, to) {
+  const list = [];
+  let total = 0;
+  for (let i = 0, d = to; i < 7; i++, d = prevDate(d)) {
+    if (!cfg || d < cfg.start || (days && days[d] && days[d].recover)) continue;
+    total++;
+    const n = nightScore(cfg, days, d);
+    if (n) list.push(n);
+  }
+  const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+  return { score: list.length >= SCORE_MIN ? Math.round(avg(list.map((n) => n.score)) * 10) / 10 : null, nights: list, total,
+    wakeLate: avg(list.map((n) => n.wakeLate)), bedLate: avg(list.filter((n) => n.bedLate != null).map((n) => n.bedLate)) };
 }

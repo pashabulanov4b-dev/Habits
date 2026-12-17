@@ -1710,3 +1710,24 @@ button, input, textarea, select { font-family: var(--sans); }
 @media (min-width: 700px) and (max-width: 1099px) {
   :root { --side: max(var(--gutter), calc((100vw - 620px) / 2)); }
 }
+
+/* ===== Сон: оцінка за останні дні + рівень ===== */
+.sl-score { width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line-2); border-radius: 24px; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+.ss-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.ss-h b { font-size: 15px; font-weight: 800; }
+.ss-h span { font-size: 12px; font-weight: 700; color: var(--muted); }
+.ss-main { display: flex; align-items: center; gap: 16px; }
+.ss-num { font-size: 56px; font-weight: 800; letter-spacing: -.04em; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.ss-txt { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ss-txt b { font-size: 16px; font-weight: 800; line-height: 1.25; }
+.ss-txt span { font-size: 13px; font-weight: 600; color: var(--muted); line-height: 1.35; }
+.ss-scale { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; }
+.ss-scale i { height: 10px; border-radius: 4px; background: #243028; overflow: hidden; }
+.ss-scale i u { display: block; height: 100%; background: var(--mist); transform-origin: left; animation: barGrow .5s var(--ease) both; animation-delay: calc(var(--i) * 45ms + 250ms); }
+.ss-rows { display: flex; flex-direction: column; gap: 8px; }
+.ss-rows > span { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.ss-rows b { color: var(--text); font-weight: 700; text-align: right; }
+.sl-lvl { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; font-weight: 700; color: var(--muted); margin-top: -6px; }
+.sl-lvl b { color: var(--text); font-weight: 800; white-space: nowrap; }
+.sl-row .dur.sc { color: var(--text); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .ss-scale i u { animation: none; } }
