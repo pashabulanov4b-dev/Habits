@@ -2212,11 +2212,11 @@ function sjNight(d) {
     sleep: dur != null && sjPos(r.bed) < sjPos(r.wake) ? [sjPos(r.bed), sjPos(r.wake)] : null };
 }
 function openSleepLogSheet() {
-  openSheet('<h2>Журнал сну</h2><div class="sj-wrap" data-sj></div>', (sheet) => {
-    const box = sheet.querySelector('[data-sj]');
+  openSheet('<h2>Журнал сну</h2><div class="sj-wrap"><div class="sj-wrap" data-sj></div><div class="sj-det" data-det></div></div>', (sheet) => {
+    const box = sheet.querySelector('[data-sj]'), det = sheet.querySelector('[data-det]');
     let end = S.today, sel = null, anim = true;
     const first = Object.values(S.sleepDays).filter((r) => r.bed || r.wake).map((r) => r.date).sort()[0] || S.today;
-    const paint = () => {
+    const paintWeek = () => {
       const nights = Array.from({ length: 7 }, (_, i) => sjNight(addDays(end, -i)));
       const from = addDays(end, -6);
       if (!sel || sel < from || sel > end) sel = (nights.find((n) => n.logged) || nights[0]).d;
@@ -2231,7 +2231,6 @@ function openSleepLogSheet() {
       };
       const durs = nights.filter((n) => n.dur != null).map((n) => n.dur);
       const avg = durs.length ? Math.round(durs.reduce((x, y) => x + y, 0) / durs.length) : null;
-      const n = nights.find((x) => x.d === sel);
       const dm = (d) => fmtDayMonth.format(parseKey(d));
       const range = from.slice(0, 7) === end.slice(0, 7) ? `${parseKey(from).getDate()}–${dm(end)}` : `${dm(from)} – ${dm(end)}`;
       box.innerHTML = `
@@ -2245,15 +2244,37 @@ function openSleepLogSheet() {
             ${x.logged ? `<span class="hm">${x.bed || '—'}</span>
             <span class="sj-bar">${x.plan ? span('pl', x.plan) : ''}${x.sleep ? sleepBar(x) : ''}</span>
             <span class="hm r">${x.wake || '—'}</span>` : '<span class="nl">не записано</span>'}</button>`).join('')}
-        </div>
-        <div class="sj-det"><div class="sj-dh"><b>${esc(cap(fmtLong.format(parseKey(sel))))}</b><button class="press" data-edit>${n.logged ? 'Змінити' : 'Записати'}</button></div>
-          ${[['Сон', n.dur != null ? fmtDur(n.dur) : 'не записано'],
-            ['План', n.recover ? 'після нічної зміни, вільно' : n.bedPlan && n.wakePlan ? `${n.bedPlan} – ${n.wakePlan}${n.shift ? ', зміна' : ''}` : n.wakePlan ? 'підйом ' + n.wakePlan : 'немає'],
-            ...(n.sc ? [['Оцінка', `${dec(n.sc.score)} з 10`]] : [])].map(([k, v]) => `<div class="sj-l"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
-      box.querySelectorAll('[data-sel]').forEach((b) => b.addEventListener('click', () => { sel = b.dataset.sel; anim = false; paint(); box.querySelector(`[data-sel="${sel}"]`).focus({ preventScroll: true }); }));
+        </div>`;
+      box.querySelectorAll('[data-sel]').forEach((b) => b.addEventListener('click', () => {
+        sel = b.dataset.sel; anim = false; paint();
+        box.querySelector(`[data-sel="${sel}"]`).focus({ preventScroll: true });
+        det.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }));
       box.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { end = addDays(end, Number(b.dataset.go)); sel = null; anim = true; paint(); }));
-      box.querySelector('[data-edit]').addEventListener('click', () => openSleepDaySheet(sel));
     };
+    const paintInfo = () => {
+      const n = sjNight(sel);
+      det.querySelector('[data-info]').innerHTML = [['Сон', n.dur != null ? fmtDur(n.dur) : n.bed && n.wake ? 'перевір час' : n.bed ? 'впиши підйом' : n.wake ? 'впиши відбій' : 'не записано'],
+        ['План', n.recover ? 'після нічної зміни, вільно' : n.bedPlan && n.wakePlan ? `${n.bedPlan} – ${n.wakePlan}${n.shift ? ', зміна' : ''}` : n.wakePlan ? 'підйом ' + n.wakePlan : 'немає'],
+        ...(n.sc ? [['Оцінка', `${dec(n.sc.score)} з 10`]] : [])].map(([k, v]) => `<div class="sj-l"><span>${k}</span><b>${v}</b></div>`).join('');
+    };
+    // Час вводиться просто тут і зберігається одразу. Поля не перемальовуємо, щоб не закрити барабан часу на iPhone
+    const paintDet = () => {
+      const n = sjNight(sel);
+      const field = (k, label, v) => `<label class="sj-f"><small>${label}</small><span class="sj-in${v ? '' : ' blank'}"><input type="time" data-t="${k}" value="${v}"><i aria-hidden="true">Вказати</i></span></label>`;
+      det.innerHTML = `<b class="sj-dt">${esc(cap(fmtLong.format(parseKey(sel))))}</b>
+        <div class="sj-fs">${field('bed', 'Відбій', n.bed)}${field('wake', 'Підйом', n.wake)}</div><div class="sj-info" data-info></div>`;
+      paintInfo();
+      const date = sel, q = (k) => det.querySelector(`[data-t="${k}"]`);
+      det.querySelectorAll('input').forEach((i) => i.addEventListener('change', async () => {
+        i.parentElement.classList.toggle('blank', !i.value);
+        await setSleepDay(date, { bed: q('bed')?.value ?? '', wake: q('wake')?.value ?? '' });
+        anim = false; paintWeek();
+        if (sel === date) paintInfo();
+        rerender();
+      }));
+    };
+    const paint = () => { paintWeek(); paintDet(); };
     paint();
   });
 }
