@@ -2014,7 +2014,7 @@ async function setSleepLevel(lvl) {
   await saveSleepCfg({ steps: [...steps.filter((x) => x.from !== from), { from, lvl }] });
 }
 
-const dec = (x) => x.toFixed(1).replace('.', ',');
+const dec = (x) => (x >= 9.95 ? '10' : x.toFixed(1).replace('.', ','));
 function scoreWord(x) {
   return x >= 9 ? 'Точно за планом' : x >= 7.5 ? 'Майже за планом' : x >= 5.5 ? 'Режим тримається' : x >= 4 ? 'Режим хитається' : 'Режим збився';
 }
@@ -2039,7 +2039,7 @@ function sleepScoreHTML() {
     : diff === 0 ? 'Так само, як тиждень тому' : `На ${dec(Math.abs(diff))} ${diff > 0 ? 'краще' : 'гірше'}, ніж тиждень тому`;
   const scale = Array.from({ length: 10 }, (_, i) => `<i><u style="width:${Math.round(Math.max(0, Math.min(1, now.score - i)) * 100)}%;--i:${i}"></u></i>`).join('');
   return `<button class="sl-score press" data-act="sleep-score" aria-label="Оцінка режиму ${dec(now.score)} з 10. ${scoreWord(now.score)}">${head}
-    <span class="ss-main"><span class="ss-num">${now.score === 10 ? '10' : dec(now.score)}</span><span class="ss-txt"><b>${scoreWord(now.score)}</b><span>${sub}</span></span></span>
+    <span class="ss-main"><span class="ss-num">${dec(now.score)}</span><span class="ss-txt"><b>${scoreWord(now.score)}</b><span>${sub}</span></span></span>
     <span class="ss-scale" aria-hidden="true">${scale}</span>
     <span class="ss-rows"><span>Підйом<b>${lateText(now.wakeLate)}</b></span><span>Відбій<b>${lateText(now.bedLate)}</b></span></span></button>`;
 }
@@ -2200,17 +2200,56 @@ function sleepStepsHTML() {
     }).join('')}</div></div>`;
 }
 
+// Журнал: кожна ніч — смужка сну на спільній шкалі часу, позаду — вікно плану
+const sjPos = (t) => (toMin(t) + 360) % 1440; // хвилини від 18:00 напередодні
 function openSleepLogSheet() {
-  const rows = [];
+  const all = sleepDaysAll();
+  const nights = [];
   for (let i = 0; i < 14; i++) {
     const d = addDays(S.today, -i);
     const r = S.sleepDays[d] || {};
+    const p = sleepPlan(d), pp = sleepPlan(addDays(d, -1));
     const dur = sleepMinutes(r.bed, r.wake);
-    rows.push(`<button class="sl-row" data-day="${d}"><span class="d">${esc(i === 0 ? 'Сьогодні' : i === 1 ? 'Вчора' : cap(fmtWdShortDate.format(parseKey(d))))}${r.shift ? ' <i class="shift">зміна</i>' : ''}</span>
-      <span class="t">${r.bed || '—'} → ${r.wake || '—'}</span><span class="dur">${dur != null ? fmtDur(dur) : ''}</span></button>`);
+    const plan = p && !p.recover && pp && !pp.night && sjPos(pp.bed) < sjPos(p.wake) ? [sjPos(pp.bed), sjPos(p.wake)] : null;
+    const sleep = dur != null && sjPos(r.bed) < sjPos(r.wake) ? [sjPos(r.bed), sjPos(r.wake)] : null;
+    nights.push({ d, r, dur, plan, sleep, logged: !!(r.bed || r.wake), sc: sleepActive() ? nightScore(S.sleepCfg, all, d) : null, recover: !!(p && p.recover),
+      label: i === 0 ? 'Сьогодні' : i === 1 ? 'Вчора' : cap(fmtWdShortDate.format(parseKey(d))) });
   }
-  openSheet(`<h2>Журнал сну</h2><div class="amount-sub">Тап по ночі — змінити час</div><div class="sl-list">${rows.join('')}</div>`, (sheet) => {
+  const logged = nights.filter((n) => n.logged);
+  const ranges = logged.flatMap((n) => [n.plan, n.sleep]).filter(Boolean);
+  const lo = ranges.length ? Math.floor(Math.min(...ranges.map((x) => x[0])) / 60) * 60 : 240;
+  const hi = ranges.length ? Math.ceil(Math.max(...ranges.map((x) => x[1])) / 60) * 60 : 960;
+  const pc = (m) => ((m - lo) / (hi - lo) * 100).toFixed(2);
+  const span = (cls, [x, y]) => `<i class="${cls}" style="left:${pc(x)}%;width:${(pc(y) - pc(x)).toFixed(2)}%"></i>`;
+  const step = hi - lo > 840 ? 240 : 180;
+  const ticks = [];
+  for (let m = Math.ceil(lo / step) * step; m <= hi; m += step) ticks.push(m);
+  const axis = ticks.map((m) => `<span style="left:${pc(m)}%"${m - lo < 40 ? ' class="l"' : hi - m < 40 ? ' class="r"' : ''}>${fromMin(m - 360)}</span>`).join('');
+  const row = (n, k) => (n.logged
+    ? `<button class="sj press" data-day="${n.d}" style="--i:${k}"><span class="sj-t"><b>${esc(n.label)}${n.r.shift || (all[n.d] || {}).shift ? ' <em>зміна</em>' : ''}</b><span>${n.r.bed || '—'} – ${n.r.wake || '—'}</span></span>
+      <span class="sj-bar" aria-hidden="true">${n.plan ? span('pl', n.plan) : ''}${n.sleep ? span('sl', n.sleep) : ''}</span>
+      <span class="sj-b"><span>${n.dur != null ? fmtDur(n.dur) + ' сну' : 'записано не все'}</span><span>${n.sc ? 'оцінка <b>' + dec(n.sc.score) + '</b>' : n.recover ? 'після нічної' : ''}</span></span></button>`
+    : `<button class="sj-no press" data-day="${n.d}"><b>${esc(n.label)}</b><span>Записати</span></button>`);
+  // кілька незаписаних ночей поспіль згортаємо в один рядок
+  let html = '';
+  for (let i = 0, k = 0; i < nights.length;) {
+    if (nights[i].logged || i === 0) { html += row(nights[i], k++); i++; continue; }
+    let j = i;
+    while (j < nights.length && !nights[j].logged) j++;
+    const g = nights.slice(i, j);
+    html += g.length < 3 ? g.map(row).join('') : `<button class="sj-no more press" data-more><b>${g.length} ${plural(g.length, 'ніч', 'ночі', 'ночей')} без запису</b><span>Показати</span></button><div hidden>${g.map(row).join('')}</div>`;
+    i = j;
+  }
+  // середні за записані ночі (час — від 18:00, щоб 23:50 і 00:10 усереднювались правильно)
+  const mean = (a) => (a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null);
+  const at = (k) => { const m = mean(logged.filter((n) => n.r[k]).map((n) => sjPos(n.r[k]))); return m == null ? '—' : fromMin(Math.round(m / 5) * 5 - 360); };
+  const avg = mean(logged.filter((n) => n.dur != null).map((n) => n.dur));
+  openSheet(`<h2>Журнал сну</h2>
+    ${logged.length ? `<div class="sj-sum"><span><small>Засинаєш</small><b>${at('bed')}</b></span><span><small>Встаєш</small><b>${at('wake')}</b></span><span><small>Спиш</small><b>${avg == null ? '—' : `${Math.floor(avg / 60)}:${pad(avg % 60)}`}</b></span></div>
+      <div class="sj-leg"><span><i class="sl"></i>твій сон</span><span><i class="pl"></i>план</span><span class="end">середнє за ${logged.length} ${plural(logged.length, 'ніч', 'ночі', 'ночей')}</span></div>` : '<div class="amount-sub">Запиши першу ніч, і тут зʼявиться твій сон поруч із планом.</div>'}
+    <div class="sj-list">${ranges.length ? `<div class="sj-axis" aria-hidden="true">${axis}</div>` : ''}${html}</div>`, (sheet) => {
     sheet.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => openSleepDaySheet(b.dataset.day)));
+    sheet.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => { b.nextElementSibling.hidden = false; b.remove(); }));
   });
 }
 function openShiftsSheet() {
