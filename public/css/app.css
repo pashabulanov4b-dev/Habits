@@ -1732,33 +1732,46 @@ button, input, textarea, select { font-family: var(--sans); }
 .sl-row .dur.sc { color: var(--text); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .ss-scale i u { animation: none; } }
 
-/* ===== Журнал сну: ночі смужками на спільній шкалі ===== */
-.sj-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.sj-sum span { display: flex; flex-direction: column; gap: 2px; }
-.sj-sum small { font-size: 13px; font-weight: 700; color: var(--muted); }
-.sj-sum b { font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.sj-leg { display: flex; gap: 14px; font-size: 12px; font-weight: 700; color: var(--muted); }
-.sj-leg span { display: flex; align-items: center; gap: 6px; }
-.sj-leg .end { margin-left: auto; }
-.sj-leg i { width: 14px; height: 8px; border-radius: 4px; }
-.sj-leg i.sl, .sj-bar i.sl { background: var(--mist); }
-.sj-leg i.pl, .sj-bar i.pl { background: #34443A; }
-.sj-list { display: flex; flex-direction: column; }
-.sj-axis { position: relative; height: 18px; font-size: 11px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
-.sj-axis span { position: absolute; transform: translateX(-50%); }
-.sj-axis span.l { transform: none; } .sj-axis span.r { transform: translateX(-100%); }
-.sj { width: 100%; display: flex; flex-direction: column; gap: 7px; padding: 12px 0; text-align: left; }
-.sj-t, .sj-b { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.sj-t b { font-size: 15px; font-weight: 800; }
-.sj-t em { font-style: normal; font-size: 12px; font-weight: 700; color: #C9B48C; margin-left: 4px; }
-.sj-t > span { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sj-bar { position: relative; display: block; height: 22px; border-radius: 8px; background: rgba(242,235,221,.04); overflow: hidden; }
+/* ===== Журнал сну: тиждень, ліворуч відбій, праворуч підйом ===== */
+.sj-wrap { display: flex; flex-direction: column; gap: 16px; }
+.sj-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sj-nav > span { display: flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
+.sj-nav b { font-size: 16px; font-weight: 800; }
+.sj-nav small { font-size: 13px; font-weight: 600; color: var(--muted); }
+.sj-nav button { width: 44px; height: 44px; border-radius: 22px; background: var(--surface-2); display: grid; place-items: center; flex-shrink: 0; }
+.sj-nav button:first-child svg { transform: rotate(180deg); }
+.sj-nav button svg { width: 18px; height: 18px; fill: none; stroke: var(--text); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.sj-nav button[disabled] { opacity: .3; }
+.sj-week { display: flex; flex-direction: column; margin: 0 -8px; }
+.sj-hd, .sj-r { display: grid; grid-template-columns: 26px 44px minmax(0, 1fr) 44px; column-gap: 10px; align-items: center; padding: 0 8px; }
+.sj-hd { font-size: 12px; font-weight: 700; color: var(--muted); padding-bottom: 4px; white-space: nowrap; }
+.sj-hd span:last-child { justify-self: end; }
+.sj-r { width: 100%; min-height: 48px; border-radius: 14px; text-align: left; }
+.sj-r.on { background: var(--surface-2); }
+.sj-r .dy { display: flex; flex-direction: column; line-height: 1.2; }
+.sj-r .dy b { font-size: 13px; font-weight: 800; }
+.sj-r .dy small { font-size: 12px; font-weight: 700; color: var(--muted); }
+.sj-r .hm { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sj-r .hm.r { text-align: right; }
+.sj-bar { position: relative; display: block; height: 24px; }
 .sj-bar i { position: absolute; display: block; }
 .sj-bar i.pl { top: 0; bottom: 0; border-radius: 8px; }
-.sj-bar i.sl { top: 6px; bottom: 6px; border-radius: 5px; min-width: 4px; transform-origin: left; animation: barGrow .6s var(--ease) both; animation-delay: calc(var(--i) * 50ms + 200ms); }
-.sj-b { font-size: 13px; font-weight: 600; color: var(--muted); }
-.sj-b b { color: var(--text); font-weight: 800; font-variant-numeric: tabular-nums; }
-.sj-no { width: 100%; min-height: 48px; display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; font-size: 15px; }
-.sj-no b { font-weight: 700; color: var(--muted); }
-.sj-no span { font-size: 14px; font-weight: 800; color: var(--sand); }
-@media (prefers-reduced-motion: reduce) { .sj-bar i.sl { animation: none; } }
+.sj-bar i.sl { top: 7px; bottom: 7px; border-radius: 5px; min-width: 4px; transform-origin: left; }
+.sj-week.anim .sj-bar i.sl { animation: barGrow .6s var(--ease) both; animation-delay: calc(var(--i) * 50ms + 150ms); }
+.sj-leg i.sl, .sj-bar i.sl { background: var(--mist); }
+.sj-leg i.pl, .sj-bar i.pl { background: #34443A; }
+.sj-leg { display: flex; gap: 14px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.sj-leg span { display: flex; align-items: center; gap: 6px; }
+.sj-leg i { width: 14px; height: 8px; border-radius: 4px; }
+.sj-det { background: var(--surface); border: 1px solid var(--line-2); border-radius: 20px; padding: 6px 16px 16px; display: flex; flex-direction: column; gap: 4px; }
+.sj-dh { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.sj-dh b { font-size: 16px; font-weight: 800; }
+.sj-dh button { min-height: 44px; font-size: 14px; font-weight: 800; color: var(--sand); }
+.sj-g { display: flex; justify-content: space-between; gap: 8px; }
+.sj-g > span { display: flex; flex-direction: column; gap: 2px; }
+.sj-g > span:nth-child(2) { align-items: center; text-align: center; }
+.sj-g > span:last-child { align-items: flex-end; text-align: right; }
+.sj-g small { font-size: 13px; font-weight: 700; color: var(--muted); }
+.sj-g b { font-size: 24px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.sj-g em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .sj-week.anim .sj-bar i.sl { animation: none; } }
