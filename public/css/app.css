@@ -1773,3 +1773,17 @@ button, input, textarea, select { font-family: var(--sans); }
 .sj-l { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .sj-l b { font-weight: 700; color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .sj-week.anim .sj-bar i.sl { animation: none; } }
+
+/* Характеристика сну у вікні оцінки */
+.sl-traits { margin: 4px 0 18px; }
+.sl-traits .st-title { display: block; font-size: 19px; font-weight: 700; margin-bottom: 10px; }
+.sl-traits ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.sl-traits li { color: var(--muted); font-size: 15px; line-height: 1.4; padding-left: 16px; position: relative; }
+.sl-traits li::before { content: ''; position: absolute; left: 0; top: .6em; width: 6px; height: 6px; border-radius: 50%; background: var(--lime); opacity: .7; }
+.sl-traits li b { color: var(--text, inherit); font-weight: 700; }
+.sl-how { margin-top: 16px; color: var(--muted); font-size: 14px; }
+.sl-how summary { cursor: pointer; font-weight: 600; list-style: none; padding: 6px 0; }
+.sl-how summary::-webkit-details-marker { display: none; }
+.sl-how summary::after { content: ' ›'; }
+.sl-how[open] summary::after { content: ' ⌄'; }
+.sl-how p { margin: 8px 0 0; line-height: 1.45; }

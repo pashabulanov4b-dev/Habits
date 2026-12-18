@@ -2051,6 +2051,70 @@ function sleepScoreHTML() {
     <span class="ss-scale" aria-hidden="true">${scale}</span>
     <span class="ss-rows"><span>Підйом<b>${lateText(now.wakeLate)}</b></span><span>Відбій<b>${lateText(now.bedLate)}</b></span></span></button>`;
 }
+// Характеристика сну за журналом останніх 7 ночей (ті самі, що в оцінці)
+function sleepTraits(last) {
+  const days = sleepDaysAll();
+  const wakes = [], lates = [], beds = [], durs = [];
+  let nosleep = 0, empty = 0, total = 0;
+  const lateByIdx = [];
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(last, -i);
+    if (d < S.sleepCfg.start) break;
+    const r = S.sleepDays[d] || {}, p = sleepPlan(d);
+    if ((days[d] || {}).recover) continue;
+    total++;
+    if (r.nosleep && !isTime(r.wake)) { nosleep++; continue; }
+    if (!isTime(r.wake)) { empty++; continue; }
+    const w = toMin(r.wake);
+    wakes.push(w);
+    if (p) { const l = Math.max(0, w - toMin(p.wake)); lates.push(l); lateByIdx.push({ i, l }); }
+    if (isTime(r.bed)) { beds.push(bedAbsM(r.bed)); const m = sleepMinutes(r.bed, r.wake); if (m != null) durs.push(m); }
+  }
+  const med = (a) => { const x = [...a].sort((m, n) => m - n), h = x.length >> 1; return x.length % 2 ? x[h] : Math.round((x[h - 1] + x[h]) / 2); };
+  const r5 = (m) => Math.round(m / 5) * 5;
+  const out = { lines: [], title: '' };
+  if (!wakes.length) {
+    out.title = nosleep ? 'Сну майже немає в журналі' : 'Поки замало даних';
+    out.lines.push(nosleep ? `${nosleep} ${plural(nosleep, 'ніч', 'ночі', 'ночей')} без сну, решта не записана.` : 'Запиши кілька ночей — тут зʼявиться опис твого сну.');
+    return out;
+  }
+  const spread = wakes.length > 1 ? Math.max(...wakes) - Math.min(...wakes) : 0;
+  const late = lates.length ? med(lates) : null;
+  const need = needOf(S.sleepCfg);
+  // заголовок
+  const onPlan = late != null && late <= WAKE_GRACE, steady = spread <= 90;
+  out.title = onPlan && steady ? 'Стабільний і за планом'
+    : onPlan ? 'За планом, але нерівний'
+    : steady ? 'Стабільний, але зсунутий'
+    : spread >= 240 ? 'Режиму поки немає' : 'Режим гуляє';
+  // підйом
+  out.lines.push(`Встаєш зазвичай о <b>${fromMin(r5(med(wakes)))}</b>` + (late == null ? '.' : late <= WAKE_GRACE ? ' — в межах плану.' : ` — на <b>${fmtMin(r5(late))}</b> пізніше плану.`));
+  // розкид
+  if (wakes.length > 1) out.lines.push(spread <= 60 ? `Підйом рівний: розкид лише ${fmtMin(r5(spread))}.`
+    : `Між найранішим і найпізнішим підйомом — <b>${fmtMin(r5(spread))}</b>${spread >= 240 ? ', тіло не знає, коли ранок' : ''}.`);
+  // відбій і тривалість
+  if (beds.length) out.lines.push(`Лягаєш зазвичай о <b>${fromMin(r5(med(beds)))}</b>.`);
+  if (durs.length) {
+    const dm = r5(med(durs)), diff = dm - need;
+    out.lines.push(`Спиш у середньому <b>${fmtDur(dm)}</b> — ${Math.abs(diff) <= 30 ? 'якраз твоя норма' : diff > 0 ? `на ${fmtMin(r5(diff))} більше норми, схоже на відсипання` : `на ${fmtMin(r5(-diff))} менше норми, накопичується недосип`}.`);
+    const long = durs.filter((m) => m >= 11 * 60).length;
+    if (long) out.lines.push(`${long} ${plural(long, 'раз', 'рази', 'разів')} спав 11+ годин — після такого важко заснути вчасно.`);
+  }
+  // тренд: останні 3 ночі проти решти
+  const recent = lateByIdx.filter((x) => x.i < 3).map((x) => x.l), older = lateByIdx.filter((x) => x.i >= 3).map((x) => x.l);
+  if (recent.length >= 2 && older.length >= 2) {
+    const t = med(recent) - med(older);
+    if (Math.abs(t) >= 60) out.lines.push(t > 0 ? `Останні ночі зсуваються ще пізніше (+${fmtMin(r5(t))}).` : `Останні ночі ближчі до плану (−${fmtMin(r5(-t))}) — рухаєшся в правильний бік.`);
+  }
+  // прогалини
+  const gaps = [nosleep && `${nosleep} ${plural(nosleep, 'ніч', 'ночі', 'ночей')} без сну`, empty && `${empty} не ${plural(empty, 'записана', 'записані', 'записано')}`].filter(Boolean);
+  if (gaps.length) out.lines.push(cap(gaps.join(', ')) + '.');
+  return out;
+}
+function sleepTraitsHTML(last) {
+  const t = sleepTraits(last);
+  return `<div class="sl-traits"><b class="st-title">${esc(t.title)}</b><ul>${t.lines.map((l) => `<li>${l}</li>`).join('')}</ul></div>`;
+}
 function openScoreSheet() {
   const { last } = sleepScore();
   const days = sleepDaysAll();
@@ -2064,9 +2128,12 @@ function openScoreSheet() {
       <span class="t">${r.wake ? `${r.wake}, план ${p ? p.wake : '—'}` : r.nosleep ? 'не спав' : 'не записано'}</span><span class="dur sc">${x ? dec(x.score) : p && p.recover ? 'вільно' : '—'}</span></button>`);
   }
   openSheet(`<h2>Оцінка режиму</h2>
-    <div class="amount-sub">Наскільки ти тримався плану, від 1 до 10. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину. Ніч без сну — 1.</div>
+    ${sleepTraitsHTML(last)}
     <div class="sl-list">${rows.join('')}</div>
-    <div class="amount-sub">План трохи підлаштовується під останні ранки, але не більше ніж на ${fmtMin(ADAPT_MAX)}. Новий рівень відкривають ${LEVEL_DAYS} ранків у межах самого рівня. Один зрив прогрес не скидає, два поспіль — скидають.</div>`, (sheet) => {
+    <details class="sl-how"><summary>Як рахується оцінка</summary>
+      <p>Від 1 до 10: наскільки ти тримався плану. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину. Ніч без сну — 1.</p>
+      <p>План трохи підлаштовується під останні ранки, але не більше ніж на ${fmtMin(ADAPT_MAX)}. Новий рівень відкривають ${LEVEL_DAYS} ранків у межах самого рівня. Один зрив прогрес не скидає, два поспіль — скидають.</p>
+    </details>`, (sheet) => {
     sheet.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => openSleepDaySheet(b.dataset.day)));
   });
 }
