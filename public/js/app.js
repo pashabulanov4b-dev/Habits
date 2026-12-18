@@ -2298,8 +2298,13 @@ function openSleepDaySheet(date) {
     <div class="field"><label>Рання зміна · свій час підйому <span class="opt">необовʼязково</span></label><input type="time" data-shift value="${r.shift || ''}"></div>
     <div class="amount-status" data-dur></div>
     <button class="btn primary block press" data-ok>Зберегти</button>
+    <button class="btn block press" data-nosleep>${r.nosleep ? 'Прибрати «не спав»' : 'Не спав цієї ночі'}</button>
   `, (sheet) => {
     const q = (s) => sheet.querySelector(s);
+    q('[data-nosleep]').addEventListener('click', async () => {
+      await setSleepDay(date, r.nosleep ? { nosleep: false } : { bed: '', wake: '', nosleep: true });
+      closeSheet(); toast(r.nosleep ? 'Прибрано' : 'Записано: ніч без сну'); rerender();
+    });
     const paint = () => { const d = sleepMinutes(q('[data-bed]').value, q('[data-wake]').value); q('[data-dur]').innerHTML = d != null ? `Сон: <b class="ok">${fmtDur(d)}</b>` : ''; };
     sheet.querySelectorAll('input').forEach((i) => i.addEventListener('input', paint));
     paint();
