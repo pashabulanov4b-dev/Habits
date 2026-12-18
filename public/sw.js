@@ -1,6 +1,6 @@
 // Service worker: застосунок відкривається без інтернету + приймає push-сповіщення.
 // Після зміни списку файлів збільш VERSION.
-const VERSION = 'v51';
+const VERSION = 'v52';
 const CACHE = 'habits-' + VERSION;
 const SHELL = [
   '/',

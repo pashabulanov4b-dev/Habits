@@ -216,11 +216,14 @@ export const SCORE_MIN = 3;        // менше записаних ночей �
 const SCORE_ZERO = 180;            // запізнення на 3 год і більше — нуль за цю частину
 const part = (late) => (late <= WAKE_GRACE ? 1 : Math.max(0, 1 - (late - WAKE_GRACE) / (SCORE_ZERO - WAKE_GRACE)));
 
-/** Одна ніч: наскільки підйом (60%) і відбій (40%) збіглися з планом. null — не записано або після нічної зміни. */
+/** Одна ніч: наскільки підйом (60%) і відбій (40%) збіглися з планом. null — не записано або після нічної зміни. nosleep — 1. */
 export function nightScore(cfg, days, date) {
   const r = days && days[date];
   const p = planOn(cfg, days, date);
-  if (!p || p.recover || !r || !isTime(r.wake)) return null;
+  if (!p || p.recover || !r) return null;
+  // «Не спав»: ніч без сну — найнижча оцінка, часів немає
+  if (r.nosleep && !isTime(r.wake)) return { date, score: 1, wakeLate: null, bedLate: null, nosleep: true };
+  if (!isTime(r.wake)) return null;
   const wakeLate = Math.max(0, toMin(r.wake) - toMin(p.wake));
   const prev = planOn(cfg, days, prevDate(date));
   const bedLate = prev && !prev.night && isTime(r.bed) ? Math.max(0, bedAbs(r.bed) - bedAbs(prev.bed)) : null;
@@ -239,5 +242,5 @@ export function scoreOn(cfg, days, to) {
   }
   const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
   return { score: list.length >= SCORE_MIN ? Math.round(avg(list.map((n) => n.score)) * 10) / 10 : null, nights: list, total,
-    wakeLate: avg(list.map((n) => n.wakeLate)), bedLate: avg(list.filter((n) => n.bedLate != null).map((n) => n.bedLate)) };
+    wakeLate: avg(list.filter((n) => n.wakeLate != null).map((n) => n.wakeLate)), bedLate: avg(list.filter((n) => n.bedLate != null).map((n) => n.bedLate)) };
 }

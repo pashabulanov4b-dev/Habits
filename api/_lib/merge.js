@@ -118,7 +118,7 @@ export function cleanSleep(r) {
   }
   if (r.id.startsWith('s-d-')) {
     const date = r.id.slice(4);
-    return { ...base, kind: 'day', date, bed: tm(r.bed), wake: tm(r.wake), shift: tm(r.shift) };
+    return { ...base, kind: 'day', date, bed: tm(r.bed), wake: tm(r.wake), shift: tm(r.shift), ...(r.nosleep ? { nosleep: true } : {}) };
   }
   return { ...base, kind: 'idea', date: DATE_RE.test(r.date) ? r.date : '1970-01-01', text: str(r.text, 1000), createdAt: num(r.createdAt) };
 }

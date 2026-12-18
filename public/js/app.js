@@ -1810,7 +1810,7 @@ function openSleepTimeSheet(h, date) {
     sheet.querySelector('[data-ok]').addEventListener('click', async () => {
       const v = verdict();
       if (v == null) { inp.focus(); return; }
-      await setSleepDay(logDate, { [isWake ? 'wake' : 'bed']: inp.value });
+      await setSleepDay(logDate, { [isWake ? 'wake' : 'bed']: inp.value, ...(isWake ? { nosleep: false } : {}) });
       closeSheet();
       await markSleepHabit(h, hDate, v);
       if (hDate !== date) toast('Зараховано за вчора');
@@ -1959,7 +1959,7 @@ function maybeAskSleep() {
   const h = new Date().getHours();
   if (h < 4 || h >= 18) return;
   const rec = S.sleepDays[S.today] || {};
-  if (isTime(rec.wake) && isTime(rec.bed)) return;
+  if ((isTime(rec.wake) && isTime(rec.bed)) || rec.nosleep) return;
   let asked = '';
   try { asked = localStorage.getItem('sleepAsked') || ''; } catch (e) { /* ок */ }
   if (asked === S.today || document.querySelector('#sheet-root .sheet-wrap')) return;
@@ -1982,6 +1982,7 @@ function openMorningSheet(date = S.today) {
     </div>
     <div class="amount-status" data-verdict></div>
     <button class="btn primary block press" data-ok>Зберегти</button>
+    <button class="btn block press" data-nosleep>Не спав цієї ночі</button>
     <button class="btn block press" data-skip>Не зараз</button>
   `, (sheet) => {
     const q = (k) => sheet.querySelector(k);
@@ -1997,10 +1998,17 @@ function openMorningSheet(date = S.today) {
     q('[data-ok]').addEventListener('click', async () => {
       const b = q('[data-bed]').value, w = q('[data-wake]').value;
       if (!isTime(w)) { q('[data-wake]').focus(); return; }
-      await setSleepDay(date, { bed: isTime(b) ? b : '', wake: w });
+      await setSleepDay(date, { bed: isTime(b) ? b : '', wake: w, nosleep: false });
       markAsked();
       closeSheet();
       toast('Записано');
+      rerenderAnimated();
+    });
+    q('[data-nosleep]').addEventListener('click', async () => {
+      await setSleepDay(date, { bed: '', wake: '', nosleep: true });
+      markAsked();
+      closeSheet();
+      toast(p && !p.recover ? 'Записано: ніч без сну · 1 з 10' : 'Записано: ніч без сну');
       rerenderAnimated();
     });
     q('[data-skip]').addEventListener('click', () => { markAsked(); closeSheet(); });
@@ -2020,7 +2028,8 @@ function scoreWord(x) {
 const lateText = (m) => { if (m == null) return 'не записано'; const r = Math.round(m / 5) * 5; return r <= 5 ? 'за планом' : `на ${fmtMin(r)} пізніше`; };
 function sleepScore() {
   // сьогоднішня ніч ще не записана — рахуємо 7 ночей до вчора
-  const last = isTime((S.sleepDays[S.today] || {}).wake) ? S.today : addDays(S.today, -1);
+  const t = S.sleepDays[S.today] || {};
+  const last = isTime(t.wake) || t.nosleep ? S.today : addDays(S.today, -1);
   const days = sleepDaysAll();
   return { last, now: scoreOn(S.sleepCfg, days, last), before: scoreOn(S.sleepCfg, days, addDays(last, -7)) };
 }
@@ -2052,10 +2061,10 @@ function openScoreSheet() {
     const x = nightScore(S.sleepCfg, days, d);
     const r = S.sleepDays[d] || {}, p = sleepPlan(d);
     rows.push(`<button class="sl-row" data-day="${d}"><span class="d">${esc(d === S.today ? 'Сьогодні' : cap(fmtWdShortDate.format(parseKey(d))))}</span>
-      <span class="t">${r.wake ? `${r.wake}, план ${p ? p.wake : '—'}` : 'не записано'}</span><span class="dur sc">${x ? dec(x.score) : p && p.recover ? 'вільно' : '—'}</span></button>`);
+      <span class="t">${r.wake ? `${r.wake}, план ${p ? p.wake : '—'}` : r.nosleep ? 'не спав' : 'не записано'}</span><span class="dur sc">${x ? dec(x.score) : p && p.recover ? 'вільно' : '—'}</span></button>`);
   }
   openSheet(`<h2>Оцінка режиму</h2>
-    <div class="amount-sub">Наскільки ти тримався плану, від 1 до 10. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину.</div>
+    <div class="amount-sub">Наскільки ти тримався плану, від 1 до 10. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину. Ніч без сну — 1.</div>
     <div class="sl-list">${rows.join('')}</div>
     <div class="amount-sub">План трохи підлаштовується під останні ранки, але не більше ніж на ${fmtMin(ADAPT_MAX)}. Новий рівень відкривають ${LEVEL_DAYS} ранків у межах самого рівня. Один зрив прогрес не скидає, два поспіль — скидають.</div>`, (sheet) => {
     sheet.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => openSleepDaySheet(b.dataset.day)));
@@ -2295,7 +2304,8 @@ function openSleepDaySheet(date) {
     sheet.querySelectorAll('input').forEach((i) => i.addEventListener('input', paint));
     paint();
     q('[data-ok]').addEventListener('click', async () => {
-      await setSleepDay(date, { bed: q('[data-bed]').value, wake: q('[data-wake]').value, shift: q('[data-shift]').value });
+      const w = q('[data-wake]').value;
+      await setSleepDay(date, { bed: q('[data-bed]').value, wake: w, shift: q('[data-shift]').value, ...(isTime(w) ? { nosleep: false } : {}) });
       closeSheet(); toast('Збережено'); rerender();
     });
   });

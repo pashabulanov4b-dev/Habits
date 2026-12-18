@@ -339,3 +339,24 @@ test('режим сну: перед ранньою зміною відбій р�
   assert.match(w[0].body, /06:25/);
   assert.deepEqual(dueSleep(cfg, d, at('2026-12-20', 22, 42)).map((x) => x.key), ['bed']);
 });
+
+test('сон: ніч без сну — оцінка 1 і рахується в тижні', async () => {
+  const { cleanSleep } = await import('../api/_lib/merge.js');
+  const cfg = { active: true, start: '2026-10-12' };
+  const days = {};
+  for (let i = 12; i <= 17; i++) days['2026-10-' + i] = { wake: '10:30', bed: '02:30' };
+  days['2026-10-18'] = { bed: '', wake: '', nosleep: true };
+  const n = nightScore(cfg, days, '2026-10-18');
+  assert.equal(n.score, 1);
+  const s = scoreOn(cfg, days, '2026-10-18');
+  assert.equal(s.nights.length, 7);
+  assert.ok(s.score < 10 && s.score > 8);
+  assert.ok(Number.isFinite(s.wakeLate));
+  // записаний підйом важливіший за позначку
+  assert.equal(nightScore(cfg, { ...days, '2026-10-18': { wake: '10:30', nosleep: true } }, '2026-10-18').score, 10);
+  // після нічної зміни — так само без оцінки
+  assert.equal(nightScore(cfg, { ...days, '2026-10-18': { nosleep: true, recover: true } }, '2026-10-18'), null);
+  // сервер не губить позначку при синхронізації
+  assert.equal(cleanSleep({ id: 's-d-2026-10-18', nosleep: true }).nosleep, true);
+  assert.equal(cleanSleep({ id: 's-d-2026-10-18' }).nosleep, undefined);
+});
