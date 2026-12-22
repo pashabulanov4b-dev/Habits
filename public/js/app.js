@@ -748,6 +748,18 @@ function noteLine(t, compact) {
   if (!txt) return '';
   return `<span class="tn${t.done && t.doneNote ? ' res' : ''}${compact ? ' compact' : ''}">${INOTE}${esc(txt)}</span>`;
 }
+// Старі незроблені справи: один рядок із кількістю, розгортається дотиком (стан памʼятає телефон)
+const lateOpen = () => { try { return localStorage.getItem('lateOpen') === '1'; } catch (e) { return false; } };
+function carriedHTML(items) {
+  if (!items.length) return '';
+  const open = lateOpen();
+  const sorted = [...items].sort((a, b) => Number(!!b.important) - Number(!!a.important));
+  const title = items.every((t) => t.date === addDays(S.today, -1)) ? 'Не зроблено вчора' : 'Не зроблено раніше';
+  return `<div class="late-box${open ? ' open' : ''}">
+    <button class="late-h" data-act="late-toggle" aria-expanded="${open}"><span class="late-t"><b>${title}</b>${open ? '' : `<small>${esc(sorted.map((t) => t.title).join(', '))}</small>`}</span>
+      <span class="late-n" aria-label="Справ: ${items.length}">${items.length}</span>${I.right}</button>
+    ${open ? `<div class="late-list">${sorted.map((t, k) => taskRow(t, k, { carried: true, compact: true })).join('')}</div>` : ''}</div>`;
+}
 function taskRow(t, i, { carried = false, compact = false, line = false } = {}) {
   const meta = carried && t.date !== addDays(S.today, -1) ? 'з ' + fmtShortDM.format(parseKey(t.date)) : '';
   const now = isNow(t);
@@ -857,8 +869,8 @@ function renderPlanDay(el) {
   const absences = S.shifts.filter((x) => x.date === date && x.absence);
   const line = dayTimeline(date, timed, 0);
   i = 20;
-  const lateLabel = carried.every((t) => t.date === addDays(S.today, -1)) ? 'З учора' : 'Не зроблено раніше';
-  const hasAny = total || line || absences.length;
+  const hasPlan = list.length || line || absences.length;
+  const hasAny = total || hasPlan;
   el.innerHTML = `
     ${planHead(fmtLong.format(parseKey(date)), relDay(date), settingsBtn())}
     ${installBannerHTML()}
@@ -867,11 +879,11 @@ function renderPlanDay(el) {
     <div class="pstrip">${strip.join('')}</div>
     ${date === S.today ? nextHeroHTML() : ''}
     ${absences.length ? `<div class="stagger shifts">${absences.map((t, k) => shiftCard(t, { i: k })).join('')}</div>` : ''}
-    ${hasAny ? `<div class="sched-h"><h2>Розклад</h2>${total ? `<span>${done} з ${list.length} ${plural(list.length, 'справи', 'справ', 'справ')}</span>` : ''}</div>` : ''}
+    ${carriedHTML(carried)}
+    ${hasPlan ? `<div class="sched-h"><h2>Розклад</h2>${list.length ? `<span>${done} з ${list.length} ${plural(list.length, 'справи', 'справ', 'справ')}</span>` : ''}</div>` : ''}
     <div class="stagger tlist">
-      ${section(lateLabel, carried, { carried: true })}
       ${line}
-      ${section(line ? (date === S.today ? 'Будь-коли сьогодні' : 'Будь-коли') : carried.length ? relDay(date) : '', any)}
+      ${section(line ? (date === S.today ? 'Будь-коли сьогодні' : 'Будь-коли') : '', any)}
     </div>
     ${hasAny ? '' : `<div class="empty glass">${ISUN}<h2>${date < S.today ? 'Нічого не було' : 'Вільний день'}</h2><p>${date < S.today ? 'На цей день справ не планувалось.' : 'На цей день ще нічого не заплановано. Натисни «+» унизу.'}</p></div>`}
     </div>
@@ -2560,6 +2572,10 @@ views.addEventListener('click', async (e) => {
   } else if (act === 'cal-nav') {
     S.calOffset += Number(t.dataset.d);
     rerenderAnimated();
+  } else if (act === 'late-toggle') {
+    try { localStorage.setItem('lateOpen', lateOpen() ? '0' : '1'); } catch (err) { /* ок */ }
+    rerender();
+    currentView()?.querySelector('[data-act="late-toggle"]')?.focus({ preventScroll: true });
   } else if (act === 'task-toggle') {
     await toggleTask(t.dataset.id, t);
   } else if (act === 'task-note') {
