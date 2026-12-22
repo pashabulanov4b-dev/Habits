@@ -1789,7 +1789,6 @@ button, input, textarea, select { font-family: var(--sans); }
 .sl-how p { margin: 8px 0 0; line-height: 1.45; }
 
 /* Денний сон */
-.nap-add { font-size: 14px; font-weight: 800; color: var(--sand); white-space: nowrap; }
 .nap-list { margin-bottom: 14px; }
 .nap-row { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; font-variant-numeric: tabular-nums; }
 .nap-row + .nap-row { border-top: 1px solid var(--line-2); }
@@ -1798,3 +1797,44 @@ button, input, textarea, select { font-family: var(--sans); }
 .nap-del svg { width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2.4; stroke-linecap: round; }
 .sheet [data-len] { margin-bottom: 14px; }
 .sheet .btn[disabled] { background: var(--surface-2); color: var(--muted); }
+
+/* ===== Сон: простий екран ===== */
+.sn-card { width: 100%; text-align: left; color: var(--text); background: var(--surface); border: 1px solid var(--line-2); border-radius: 24px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.sn-tonight { padding: 22px 20px; gap: 10px; }
+.sn-l { font-size: 15px; font-weight: 700; color: var(--muted); line-height: 1.4; }
+.sn-big { font-size: clamp(84px, 27vw, 112px); font-weight: 800; letter-spacing: -.045em; line-height: 1; color: var(--mist); font-variant-numeric: tabular-nums; margin-left: -.04em; }
+.sn-big.txt { font-size: 60px; }
+.sn-sub { font-size: 15px; font-weight: 600; color: var(--muted); line-height: 1.4; }
+.sn-sub b { color: var(--text); font-weight: 800; font-variant-numeric: tabular-nums; }
+.sn-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.sn-row > b { font-size: 17px; font-weight: 800; }
+.sn-row > b.sn-total { font-size: 22px; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sn-row > b.sn-none { color: var(--muted); }
+.sn-row svg { width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; align-self: center; flex-shrink: 0; }
+.sn-bar { display: flex; gap: 4px; height: 12px; }
+.sn-bar i { flex: 1 1 0; border-radius: 6px; background: var(--mist); min-width: 8px; }
+.sn-bar i.nap, .sj-leg i.nap, .sj-bar i.nap { background: var(--sand); }
+.sn-legend { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.sn-btn { width: 100%; min-height: 48px; border-radius: 16px; background: var(--surface-3); color: var(--text); font-size: 15px; font-weight: 800; }
+.sn-btn.main { background: var(--sand); color: var(--bg); }
+.sn-dots { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.sn-dot { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.sn-dot i { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; border: 2.5px solid var(--faint); }
+.sn-dot.ok i { background: var(--mist); border-color: var(--mist); }
+.sn-dot.ok svg { width: 18px; height: 18px; fill: none; stroke: var(--bg); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.sn-dot.none i { border-style: dashed; border-width: 2px; border-color: #4A544B; }
+.sn-dot.free i { border-color: transparent; background: var(--surface-3); }
+.sn-dot small { font-size: 13px; font-weight: 700; color: var(--muted); }
+.sn-dot small.now { color: var(--text); }
+.sn-prog { margin-bottom: 14px; gap: 12px; }
+.sn-line { height: 10px; border-radius: 5px; background: var(--surface-3); overflow: hidden; }
+.sn-line i { display: block; height: 100%; border-radius: 5px; background: var(--mist); }
+
+/* журнал за місяць: деталі розкриваються під рядком */
+.sj-r.wk { margin-top: 13px; }
+.sj-r.wk::before { content: ''; position: absolute; left: 10px; right: 10px; top: -7px; border-top: 1px solid var(--line); }
+.sj-r { position: relative; }
+.sj-bar i.nap { min-width: 6px; }
+.sj-r .nl.one { grid-column: auto; }
+.sj-week .sj-det { background: none; border: 0; border-radius: 0; padding: 8px 10px 14px; }
+.sj-week .sj-det .sn-btn { margin-top: 6px; min-height: 44px; }
