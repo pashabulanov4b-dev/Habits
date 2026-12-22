@@ -360,3 +360,36 @@ test('сон: ніч без сну — оцінка 1 і рахується в �
   assert.equal(cleanSleep({ id: 's-d-2026-10-18', nosleep: true }).nosleep, true);
   assert.equal(cleanSleep({ id: 's-d-2026-10-18' }).nosleep, undefined);
 });
+
+test('денний сон: сервер зберігає, оцінка не змінюється, пізній сон порівнюється з відбоєм', async () => {
+  const { cleanSleep } = await import('../api/_lib/merge.js');
+  const { cleanNaps, napMinutes, napLength, napOverlaps, napIsLate, napEffect, nightScore, nextDate } = await import('../public/js/sleepcore.js');
+  const rec = cleanSleep({ id: 's-d-2026-12-22', wake: '08:00', naps: [{ at: '17:30', min: 45, x: 1 }, { at: '13:00', min: 20 }, { at: '99:00', min: 20 }, { at: '10:00', min: 900 }] });
+  assert.deepEqual(rec.naps, [{ at: '13:00', min: 20 }, { at: '17:30', min: 45 }]);
+  assert.equal('naps' in cleanSleep({ id: 's-d-2026-12-22', naps: [] }), false);
+  assert.equal(napMinutes(rec), 65);
+  assert.equal(napMinutes(undefined), 0);
+  assert.deepEqual(cleanNaps('x'), []);
+  assert.equal(napLength('23:30', '00:15'), 45);
+  assert.equal(napLength('15:00', '15:00'), null);
+  assert.equal(napLength('16:00', '15:00'), null);
+  assert.equal(napOverlaps(rec.naps, '17:00', 45), true);
+  assert.equal(napOverlaps(rec.naps, '17:00', 30), false);
+  assert.equal(napIsLate({ at: '15:00', min: 60 }), false);
+  assert.equal(napIsLate({ at: '15:30', min: 45 }), true);
+  const cfg = { active: true, start: '2026-12-01' };
+  const d = { '2026-12-02': { bed: '03:00', wake: '10:30' } };
+  assert.deepEqual(nightScore(cfg, d, '2026-12-02'), nightScore(cfg, { '2026-12-02': { ...d['2026-12-02'], naps: rec.naps } }, '2026-12-02'));
+  // через день: пізній сон → відбій о 01:30, без сну → 00:30; до першого запису — відбої о 05:00, їх не беремо
+  const days = {};
+  let k = '2026-11-01';
+  for (let i = 0; i < 22; i++) {
+    const nap = i >= 10 && i % 2 === 0;
+    days[k] = { ...days[k], ...(nap ? { naps: [{ at: '17:00', min: 60 }] } : {}) };
+    days[nextDate(k)] = { bed: i < 10 ? '05:00' : nap ? '01:30' : '00:30' };
+    k = nextDate(k);
+  }
+  assert.deepEqual(napEffect(days, k), { diff: 60, late: 6, rest: 6 });
+  assert.equal(napEffect(days, '2026-11-15'), null);
+  assert.equal(napEffect({}, k), null);
+});

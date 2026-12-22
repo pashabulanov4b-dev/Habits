@@ -211,6 +211,46 @@ export function sleepMinutes(bed, wake) {
   return d > 20 * 60 ? null : d;
 }
 
+// ---------- денний сон ----------
+// days[date].naps: [{at: 'HH:MM', min}] — на оцінку режиму не впливає, лише на «сон за добу»
+export const NAP_MIN = 5, NAP_MAX = 360, NAPS_PER_DAY = 4;
+export const NAP_GROUP = 5;        // стільки вечорів треба в кожній групі, щоб порівнювати
+export function cleanNaps(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((n) => n && isTime(n.at) && Number.isInteger(n.min) && n.min >= NAP_MIN && n.min <= NAP_MAX)
+    .slice(0, NAPS_PER_DAY).map((n) => ({ at: n.at, min: n.min })).sort((a, b) => (a.at < b.at ? -1 : 1));
+}
+export const napMinutes = (r) => cleanNaps(r && r.naps).reduce((s, n) => s + n.min, 0);
+/** Тривалість від «заснув» до «прокинувся» (може бути через північ); null — не схоже на денний сон */
+export function napLength(from, to) {
+  if (!isTime(from) || !isTime(to)) return null;
+  const m = (toMin(to) - toMin(from) + 1440) % 1440;
+  return m >= NAP_MIN && m <= NAP_MAX ? m : null;
+}
+/** Чи перетинається новий сон із уже записаними того ж дня */
+export function napOverlaps(list, at, min) {
+  const a = toMin(at);
+  return cleanNaps(list).some((n) => { const b = toMin(n.at); return a < b + n.min && b < a + min; });
+}
+/** Пізній — закінчився після 16:00 (сон посеред ночі не рахуємо) */
+export const napIsLate = (n) => toMin(n.at) >= 300 && toMin(n.at) + n.min > toMin(NAP_LAST);
+/**
+ * Чи лягаєш пізніше після пізнього денного сну: різниця медіан відбою, хв (+ пізніше).
+ * Рахуємо від першого записаного денного сну: раніше «немає запису» не означає «не спав».
+ */
+export function napEffect(days, to, look = 60) {
+  const late = [], rest = [];
+  const first = Object.keys(days || {}).filter((d) => cleanNaps(days[d].naps).length).sort()[0];
+  if (!first) return null;
+  for (let i = 1, d = prevDate(to); i <= look && d >= first; i++, d = prevDate(d)) {
+    const day = days[d] || {}, next = days[nextDate(d)] || {};
+    if (day.night || day.recover || !isTime(next.bed)) continue;
+    (cleanNaps(day.naps).some(napIsLate) ? late : rest).push(bedAbs(next.bed));
+  }
+  if (late.length < NAP_GROUP || rest.length < NAP_GROUP) return null;
+  return { diff: Math.round(median(late) - median(rest)), late: late.length, rest: rest.length };
+}
+
 // ---------- оцінка режиму 1–10 ----------
 export const SCORE_MIN = 3;        // менше записаних ночей — оцінки ще немає
 const SCORE_ZERO = 180;            // запізнення на 3 год і більше — нуль за цю частину

@@ -1787,3 +1787,14 @@ button, input, textarea, select { font-family: var(--sans); }
 .sl-how summary::after { content: ' ›'; }
 .sl-how[open] summary::after { content: ' ⌄'; }
 .sl-how p { margin: 8px 0 0; line-height: 1.45; }
+
+/* Денний сон */
+.nap-add { font-size: 14px; font-weight: 800; color: var(--sand); white-space: nowrap; }
+.nap-list { margin-bottom: 14px; }
+.nap-row { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.nap-row + .nap-row { border-top: 1px solid var(--line-2); }
+.nap-row span { flex: 1; color: var(--muted); font-weight: 600; }
+.nap-del { width: 44px; height: 44px; display: grid; place-items: center; flex-shrink: 0; }
+.nap-del svg { width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2.4; stroke-linecap: round; }
+.sheet [data-len] { margin-bottom: 14px; }
+.sheet .btn[disabled] { background: var(--surface-2); color: var(--muted); }

@@ -3,7 +3,7 @@ import { initSync, scheduleSync, syncNow, onSyncStatus, getUserId, adoptUserId }
 import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from './notify.js';
 import { openIntro, maybeShowIntro } from './intro.js';
 import * as M from './motion.js';
-import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX } from './sleepcore.js';
+import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX, cleanNaps, napMinutes, napLength, napOverlaps, napEffect, NAPS_PER_DAY } from './sleepcore.js';
 import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, isNightShift, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
 
 /* ================= Дати ================= */
@@ -2054,7 +2054,7 @@ function sleepScoreHTML() {
 // Характеристика сну за журналом останніх 7 ночей (ті самі, що в оцінці)
 function sleepTraits(last) {
   const days = sleepDaysAll();
-  const wakes = [], lates = [], beds = [], durs = [];
+  const wakes = [], lates = [], beds = [], durs = [], fulls = [], naps = [];
   let nosleep = 0, empty = 0, total = 0;
   const lateByIdx = [];
   for (let i = 0; i < 7; i++) {
@@ -2063,12 +2063,13 @@ function sleepTraits(last) {
     const r = S.sleepDays[d] || {}, p = sleepPlan(d);
     if ((days[d] || {}).recover) continue;
     total++;
+    if (napMinutes(r)) naps.push(napMinutes(r));
     if (r.nosleep && !isTime(r.wake)) { nosleep++; continue; }
     if (!isTime(r.wake)) { empty++; continue; }
     const w = toMin(r.wake);
     wakes.push(w);
     if (p) { const l = Math.max(0, w - toMin(p.wake)); lates.push(l); lateByIdx.push({ i, l }); }
-    if (isTime(r.bed)) { beds.push(bedAbsM(r.bed)); const m = sleepMinutes(r.bed, r.wake); if (m != null) durs.push(m); }
+    if (isTime(r.bed)) { beds.push(bedAbsM(r.bed)); const m = sleepMinutes(r.bed, r.wake); if (m != null) { durs.push(m); fulls.push(m + napMinutes(r)); } }
   }
   const med = (a) => { const x = [...a].sort((m, n) => m - n), h = x.length >> 1; return x.length % 2 ? x[h] : Math.round((x[h - 1] + x[h]) / 2); };
   const r5 = (m) => Math.round(m / 5) * 5;
@@ -2095,10 +2096,18 @@ function sleepTraits(last) {
   // відбій і тривалість
   if (beds.length) out.lines.push(`Лягаєш зазвичай о <b>${fromMin(r5(med(beds)))}</b>.`);
   if (durs.length) {
-    const dm = r5(med(durs)), diff = dm - need;
-    out.lines.push(`Спиш у середньому <b>${fmtDur(dm)}</b> — ${Math.abs(diff) <= 30 ? 'якраз твоя норма' : diff > 0 ? `на ${fmtMin(r5(diff))} більше норми, схоже на відсипання` : `на ${fmtMin(r5(-diff))} менше норми, накопичується недосип`}.`);
+    const dm = r5(med(durs)), full = r5(med(fulls)), diff = full - need;
+    out.lines.push(`Спиш у середньому <b>${fmtDur(dm)}</b>${full > dm ? ` вночі, разом із денним сном <b>${fmtDur(full)}</b>` : ''} — ${Math.abs(diff) <= 30 ? 'якраз твоя норма' : diff > 0 ? `на ${fmtMin(r5(diff))} більше норми, схоже на відсипання` : `на ${fmtMin(r5(-diff))} менше норми, накопичується недосип`}.`);
     const long = durs.filter((m) => m >= 11 * 60).length;
     if (long) out.lines.push(`${long} ${plural(long, 'раз', 'рази', 'разів')} спав 11+ годин — після такого важко заснути вчасно.`);
+  }
+  // денний сон
+  if (naps.length) out.lines.push(`Удень спав ${naps.length} ${plural(naps.length, 'день', 'дні', 'днів')} із ${total}, зазвичай <b>${fmtMin(r5(med(naps)))}</b>.`);
+  const ne = napEffect(days, S.today);
+  if (ne) {
+    const t = r5(Math.abs(ne.diff));
+    out.lines.push(t < 15 ? 'Денний сон після 16:00 майже не зсуває твій відбій.'
+      : `У дні зі сном після 16:00 лягаєш на <b>${fmtMin(t)}</b> ${ne.diff > 0 ? 'пізніше' : 'раніше'}, ніж в інші.`);
   }
   // тренд: останні 3 ночі проти решти
   const recent = lateByIdx.filter((x) => x.i < 3).map((x) => x.l), older = lateByIdx.filter((x) => x.i >= 3).map((x) => x.l);
@@ -2226,6 +2235,7 @@ function renderSleep(el) {
       ${hints.map((h) => `<div class="sl-hint">${esc(h)}</div>`).join('')}
     </div>
     ${note}
+    <div class="set-group"><button class="set-row link" data-act="sleep-nap"><div class="l"><b>Денний сон</b><span>${napSummary(S.today)}</span></div><span class="nap-add">${cleanNaps((S.sleepDays[S.today] || {}).naps).length ? 'Змінити' : 'Записати'}</span></button></div>
     ${st ? sleepScoreHTML() : ''}
     <div class="sl-stats">
       <div class="hcard"><small>Вставав вчасно</small><b>${ot7.n} <em>з ${ot7.total} ${plural(ot7.total, 'дня', 'днів', 'днів')}</em></b></div>
@@ -2323,7 +2333,8 @@ function openSleepLogSheet() {
             <span class="hm r">${x.wake || '—'}</span>` : '<span class="nl">не записано</span>'}</button>`).join('')}
         </div>
         <div class="sj-det"><div class="sj-dh"><b>${esc(cap(fmtLong.format(parseKey(sel))))}</b><button class="press" data-edit>${n.logged ? 'Змінити' : 'Записати'}</button></div>
-          ${[['Сон', n.dur != null ? fmtDur(n.dur) : 'не записано'],
+          ${[[napMinutes(S.sleepDays[sel]) ? 'Нічний сон' : 'Сон', n.dur != null ? fmtDur(n.dur) : (S.sleepDays[sel] || {}).nosleep ? 'не спав' : 'не записано'],
+            ...napRows(sel, n.dur),
             ['План', n.recover ? 'після нічної зміни, вільно' : n.bedPlan && n.wakePlan ? `${n.bedPlan} – ${n.wakePlan}${n.shift ? ', зміна' : ''}` : n.wakePlan ? 'підйом ' + n.wakePlan : 'немає'],
             ...(n.sc ? [['Оцінка', `${dec(n.sc.score)} з 10`]] : [])].map(([k, v]) => `<div class="sj-l"><span>${k}</span><b>${v}</b></div>`).join('')}</div>`;
       box.querySelectorAll('[data-sel]').forEach((b) => b.addEventListener('click', () => { sel = b.dataset.sel; anim = false; paint(); box.querySelector(`[data-sel="${sel}"]`).focus({ preventScroll: true }); }));
@@ -2353,6 +2364,73 @@ function openIdeasListSheet() {
   });
 }
 
+// ---------- Денний сон ----------
+const napSpan = (n) => `${n.at}–${fromMin(toMin(n.at) + n.min)}`;
+function napSummary(date) {
+  const naps = cleanNaps((S.sleepDays[date] || {}).naps);
+  return naps.length ? naps.map((n) => `${napSpan(n)}, ${fmtMin(n.min)}`).join(' · ') : 'сьогодні ще не записано';
+}
+function napRows(date, night) {
+  const r = S.sleepDays[date] || {}, m = napMinutes(r);
+  if (!m) return [];
+  const base = night != null ? night : r.nosleep ? 0 : null;
+  return [['Денний сон', cleanNaps(r.naps).map((n) => `${napSpan(n)}, ${fmtMin(n.min)}`).join('<br>')], ...(base != null ? [['За добу', fmtMin(base + m)]] : [])];
+}
+function openNapSheet(date) {
+  const naps = cleanNaps((S.sleepDays[date] || {}).naps);
+  const now = toMin(nowHHMM()), isToday = date === S.today;
+  const to0 = isToday ? fromMin(Math.floor(now / 5) * 5) : '15:45';
+  const full = naps.length >= NAPS_PER_DAY;
+  openSheet(`
+    <h2>Денний сон</h2>
+    <div class="amount-sub">${isToday ? 'Сьогодні' : esc(cap(fmtLong.format(parseKey(date))))}. На оцінку режиму не впливає.</div>
+    ${naps.length ? `<div class="sl-list nap-list">${naps.map((n, i) => `<div class="nap-row"><b>${napSpan(n)}</b><span>${fmtMin(n.min)}</span><button type="button" class="nap-del press" data-del="${i}" aria-label="Видалити сон ${napSpan(n)}">${I.x}</button></div>`).join('')}</div>` : ''}
+    ${full ? '' : `<div class="dchips" data-len></div>
+    <div class="field-row">
+      <div class="field"><label>Заснув</label><input type="time" data-from value="${fromMin(toMin(to0) - 45)}"></div>
+      <div class="field"><label>Прокинувся</label><input type="time" data-to value="${to0}"></div>
+    </div>
+    <div class="amount-status" data-dur aria-live="polite"></div>
+    <button class="btn primary block press" data-ok>${naps.length ? 'Додати ще' : 'Зберегти'}</button>`}
+  `, (sheet) => {
+    const q = (s) => sheet.querySelector(s);
+    sheet.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+      await setSleepDay(date, { naps: naps.filter((_, i) => i !== Number(b.dataset.del)) });
+      closeSheet(); toast('Видалено'); rerender();
+    }));
+    if (full) return;
+    const from = q('[data-from]'), to = q('[data-to]');
+    const check = () => {
+      const min = napLength(from.value, to.value);
+      if (min == null) return { err: 'Від 5 хв до 6 год' };
+      if (isToday && from.value < to.value && toMin(to.value) > now + 5) return { err: 'Цей час ще не настав' };
+      if (napOverlaps(naps, from.value, min)) return { err: 'Перетинається з уже записаним' };
+      return { min };
+    };
+    const paint = () => {
+      const c = check(), len = napLength(from.value, to.value);
+      q('[data-len]').innerHTML = [20, 45, 90].map((m) => `<button type="button" class="chip glass${len === m ? ' on' : ''}" data-m="${m}" aria-pressed="${len === m}">${fmtMin(m)}</button>`).join('');
+      q('[data-dur]').innerHTML = c.err ? c.err : `Сон: <b class="ok">${fmtMin(c.min)}</b>`;
+      q('[data-ok]').disabled = !!c.err;
+    };
+    // тривалість відлічуємо назад від «прокинувся»: зазвичай записуєш одразу після сну
+    q('[data-len]').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-m]');
+      if (!b || !isTime(to.value)) return;
+      from.value = fromMin(toMin(to.value) - Number(b.dataset.m));
+      paint();
+    });
+    [from, to].forEach((i) => i.addEventListener('input', paint));
+    paint();
+    q('[data-ok]').addEventListener('click', async () => {
+      const c = check();
+      if (c.err) return;
+      await setSleepDay(date, { naps: cleanNaps([...naps, { at: from.value, min: c.min }]) });
+      closeSheet(); toast('Записано'); rerender();
+    });
+  });
+}
+
 function openSleepDaySheet(date) {
   const r = S.sleepDays[date] || {};
   openSheet(`
@@ -2366,8 +2444,10 @@ function openSleepDaySheet(date) {
     <div class="amount-status" data-dur></div>
     <button class="btn primary block press" data-ok>Зберегти</button>
     <button class="btn block press" data-nosleep>${r.nosleep ? 'Прибрати «не спав»' : 'Не спав цієї ночі'}</button>
+    ${date <= S.today ? `<button class="btn block press" data-nap>Денний сон${napMinutes(r) ? ' · ' + fmtMin(napMinutes(r)) : ''}</button>` : ''}
   `, (sheet) => {
     const q = (s) => sheet.querySelector(s);
+    q('[data-nap]')?.addEventListener('click', () => openNapSheet(date));
     q('[data-nosleep]').addEventListener('click', async () => {
       await setSleepDay(date, r.nosleep ? { nosleep: false } : { bed: '', wake: '', nosleep: true });
       closeSheet(); toast(r.nosleep ? 'Прибрано' : 'Записано: ніч без сну'); rerender();
@@ -2518,6 +2598,8 @@ views.addEventListener('click', async (e) => {
   } else if (act === 'sleep-noback') {
     try { localStorage.setItem('sleepBackAsked', t.dataset.w); } catch (err) { /* ок */ }
     rerender();
+  } else if (act === 'sleep-nap') {
+    openNapSheet(S.today);
   } else if (act === 'sleep-log') {
     openSleepLogSheet();
   } else if (act === 'sleep-shifts') {

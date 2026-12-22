@@ -1,3 +1,4 @@
+import { cleanNaps } from '../../public/js/sleepcore.js';
 // Чиста логіка злиття (без мережі) — легко тестувати.
 // Правило: перемагає запис з новішим updatedAt (last-write-wins).
 
@@ -117,8 +118,8 @@ export function cleanSleep(r) {
       notif, melatonin: !!r.melatonin, need: intS(r.need, 360, 600, 450) };
   }
   if (r.id.startsWith('s-d-')) {
-    const date = r.id.slice(4);
-    return { ...base, kind: 'day', date, bed: tm(r.bed), wake: tm(r.wake), shift: tm(r.shift), ...(r.nosleep ? { nosleep: true } : {}) };
+    const date = r.id.slice(4), naps = cleanNaps(r.naps);
+    return { ...base, kind: 'day', date, bed: tm(r.bed), wake: tm(r.wake), shift: tm(r.shift), ...(r.nosleep ? { nosleep: true } : {}), ...(naps.length ? { naps } : {}) };
   }
   return { ...base, kind: 'idea', date: DATE_RE.test(r.date) ? r.date : '1970-01-01', text: str(r.text, 1000), createdAt: num(r.createdAt) };
 }
