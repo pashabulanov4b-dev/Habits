@@ -2107,7 +2107,7 @@ function openScoreSheet() {
       <span class="t">${r.wake ? `${r.wake}, план ${p ? p.wake : '—'}` : r.nosleep ? 'не спав' : 'не записано'}</span><span class="dur sc">${x ? dec(x.score) : p && p.recover ? 'вільно' : '—'}</span></button>`);
   }
   openSheet(`<h2>Оцінка режиму</h2>
-    <div class="amount-sub">${now.score == null ? 'Запиши ще кілька ночей, і зʼявиться оцінка.' : `<b>${dec(now.score)}</b> з 10. ${scoreWord(now.score)}`}</div>
+    <div class="amount-sub">${now.score == null ? `Запиши ще ${SCORE_MIN - now.nights.length} ${plural(SCORE_MIN - now.nights.length, 'ніч', 'ночі', 'ночей')}, і зʼявиться оцінка.` : `<b>${dec(now.score)}</b> з 10. ${scoreWord(now.score)}`}</div>
     <div class="sl-list">${rows.join('')}</div>
     <details class="sl-how"><summary>Як рахується оцінка</summary>
       <p>Від 1 до 10: наскільки ти тримався плану. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину. Ніч без сну — 1.</p>
@@ -2142,7 +2142,7 @@ function renderSleep(el) {
   }
   const n = tonight();
   el.innerHTML = `
-    ${headHTML({ eyebrow: '', title: 'Сон', actions: `<button class="icon-btn glass press" data-act="sleep-setup" aria-label="Налаштування режиму сну">${I.gear}</button>` })}
+    ${headHTML({ eyebrow: '', title: 'Сон', actions: `${st ? scoreRingHTML() : ''}<button class="icon-btn glass press" data-act="sleep-setup" aria-label="Налаштування режиму сну">${I.gear}</button>` })}
     <div class="cols">
     <div class="col sticky">
     ${n ? tonightHTML(n) : `<div class="sn-card"><div class="sn-l">Програма почнеться ${esc(fmtLong.format(parseKey(cfg.start)))}.</div></div>`}
@@ -2198,6 +2198,13 @@ function sleptHTML() {
       <div class="sn-legend"><span>${night ? 'Ніч ' + fmtMin(night) : 'Вночі не спав'}</span>${nap ? `<span>День ${fmtMin(nap)}</span>` : ''}</div>
       ${napBtn}
     </div>`;
+}
+// Оцінка режиму кільцем у шапці; дотик — деталі
+function scoreRingHTML() {
+  const { now } = sleepScore();
+  const v = now.score, L = 2 * Math.PI * 23;
+  return `<button class="sn-ring press" data-act="sleep-score" aria-label="${v == null ? 'Оцінка режиму: ще замало записів' : `Оцінка режиму ${dec(v)} з 10`}">
+    <svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="23"/>${v == null ? '' : `<circle class="v" cx="26" cy="26" r="23" stroke-dasharray="${(L * v / 10).toFixed(1)} ${L.toFixed(1)}"/>`}</svg><span>${v == null ? '—' : dec(v)}</span></button>`;
 }
 // Сім останніх ранків: галочка — встав вчасно, порожньо — пізніше плану, пунктир — не записано
 function sleepDotsHTML() {
@@ -2576,6 +2583,8 @@ views.addEventListener('click', async (e) => {
     await markSleepHabit(hb, S.today, nextVal(prevVal));
   } else if (act === 'sleep-setup') {
     openSleepSetup();
+  } else if (act === 'sleep-score') {
+    openScoreSheet();
   } else if (act === 'sleep-week') {
     openWeekSheet();
   } else if (act === 'sleep-back') {

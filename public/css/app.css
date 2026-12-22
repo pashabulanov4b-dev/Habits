@@ -1838,3 +1838,8 @@ button, input, textarea, select { font-family: var(--sans); }
 .sj-r .nl.one { grid-column: auto; }
 .sj-week .sj-det { background: none; border: 0; border-radius: 0; padding: 8px 10px 14px; }
 .sj-week .sj-det .sn-btn { margin-top: 6px; min-height: 44px; }
+
+/* оцінка режиму кільцем у шапці */
+.sn-ring { position: relative; width: 52px; height: 52px; margin: -4px 2px -4px 0; display: grid; place-items: center; flex-shrink: 0; color: var(--text); font-size: 16px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.sn-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke: #2A382E; stroke-width: 4; transform: rotate(-90deg); }
+.sn-ring svg .v { stroke: var(--mist); stroke-linecap: round; }
