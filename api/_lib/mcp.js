@@ -2,6 +2,7 @@
 // Протокол: JSON-RPC 2.0 поверх HTTP POST (Streamable HTTP, без сесій і без SSE).
 // Сховище передається ззовні (Redis на Vercel або памʼять у dev-сервері).
 import { cleanTask, cleanPlace, mergeRecords } from './merge.js';
+import { sleepMinutes, napMinutes, cleanNaps, planOn } from '../../public/js/sleepcore.js';
 import { leaveAt, remindForShift, paidMinutes, fmtHours, PLACE_COLORS, PLACE_DEFAULTS } from '../../public/js/workcore.js';
 
 export const TZ_DEFAULT = 'Europe/Berlin';
@@ -48,6 +49,13 @@ export const TOOLS = [
     title: 'Показати розклад',
     description: 'Показує справи й робочі зміни Павла на день або кілька днів (з id для інших дій) і сьогоднішню дату. Викликай перед додаванням, щоб знати сьогоднішню дату й не ставити справу поверх зміни.',
     inputSchema: { type: 'object', properties: { date: { ...dateProp, description: 'Перший день (YYYY-MM-DD). За замовчуванням — сьогодні.' }, days: { type: 'integer', minimum: 1, maximum: 31, description: 'Скільки днів показати (1–31), за замовчуванням 7.' } } },
+    annotations: { readOnlyHint: true }
+  },
+  {
+    name: 'get_sleep',
+    title: 'Показати сон',
+    description: 'Показує журнал сну Павла з Режиму сну: коли ліг, коли встав, скільки спав (і денний сон) за кожен день, плюс план підйому/відбою, якщо програма сну активна. Дата дня — це ранок, коли він прокинувся; відбій — напередодні ввечері.',
+    inputSchema: { type: 'object', properties: { date: { ...dateProp, description: 'Останній день (YYYY-MM-DD). За замовчуванням — сьогодні.' }, days: { type: 'integer', minimum: 1, maximum: 31, description: 'Скільки днів назад показати (1–31), за замовчуванням 7.' } } },
     annotations: { readOnlyHint: true }
   },
   {
@@ -110,7 +118,7 @@ export const TOOLS = [
 function parseAll(h) { return Object.values(h || {}).map((v) => (typeof v === 'string' ? JSON.parse(v) : v)); }
 
 export function makeMcp(store) {
-  // store: { tasks(uid) → {id: json}, putTasks(uid, writes), places(uid), putPlaces(uid, writes) }
+  // store: { tasks(uid) → {id: json}, putTasks(uid, writes), places(uid), putPlaces(uid, writes), sleep(uid) → {id: json} }
   async function save(uid, recs) {
     const now = Date.now();
     const clean = recs.map((r) => cleanTask({ ...r, updatedAt: Math.max(now, (r.updatedAt || 0) + 1) })).filter(Boolean);
@@ -154,6 +162,30 @@ export function makeMcp(store) {
         out.push({ date: d, weekday: weekday(d), items });
       }
       return { today, today_weekday: weekday(today), timezone: TZ_DEFAULT, days: out };
+    },
+    async get_sleep(uid, a) {
+      const today = todayIn();
+      const to = DATE_RE.test(a.date || '') ? a.date : today;
+      const n = Math.min(31, Math.max(1, Number(a.days) || 7));
+      const recs = store.sleep ? parseAll(await store.sleep(uid)).filter((r) => r && !r.deleted) : [];
+      const cfg = recs.find((r) => r.id === 's-cfg') || null;
+      const daysMap = Object.fromEntries(recs.filter((r) => r.id && r.id.startsWith('s-d-')).map((r) => [r.id.slice(4), r]));
+      const fmt = (m) => (m == null ? undefined : `${Math.floor(m / 60)} год ${String(m % 60).padStart(2, '0')} хв`);
+      const out = [];
+      for (let i = n - 1; i >= 0; i--) {
+        const d = addDays(to, -i), r = daysMap[d] || {};
+        const slept = sleepMinutes(r.bed, r.wake), nap = napMinutes(r);
+        let plan;
+        if (cfg && cfg.active) { try { const p = planOn(cfg, daysMap, d); if (p) plan = { wake: p.wake || undefined, bed: p.bed || undefined }; } catch { /* план не обовʼязковий */ } }
+        out.push({ date: d, weekday: weekday(d),
+          went_to_bed: r.bed || undefined, woke_up: r.wake || undefined, slept: fmt(slept),
+          naps: nap ? cleanNaps(r.naps) : undefined, nap_total: nap ? fmt(nap) : undefined,
+          no_sleep: r.nosleep && !r.wake ? true : undefined,
+          logged: !!(r.bed || r.wake || r.nosleep || nap), plan });
+      }
+      return { today, timezone: TZ_DEFAULT, program_active: !!(cfg && cfg.active),
+        target: cfg ? { bed: cfg.tgtBed || undefined, wake: cfg.tgtWake || undefined, need: cfg.need ? fmt(cfg.need) : undefined } : undefined,
+        note: 'Дата — ранок пробудження; went_to_bed — напередодні ввечері. Незаписані дні мають logged: false.', days: out };
     },
     async add_task(uid, a) {
       if (!a.title || !String(a.title).trim()) throw new Error('Потрібна назва справи (title).');
@@ -233,7 +265,7 @@ export function makeMcp(store) {
         return reply({
           protocolVersion: VERSIONS.includes(want) ? want : VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'pavlo-calendar', title: 'Календар Павла', version: '1.0.0' },
+          serverInfo: { name: 'pavlo-calendar', title: 'Календар Павла', version: '1.1.0' },
           instructions: 'Календар Павла (справи, робочі зміни, режим сну). Відповідай українською. Перед додаванням викликай list_schedule, щоб знати сьогоднішню дату (Europe/Berlin) і не ставити справу поверх зміни. Після змін коротко підтверди, що додав.'
         });
       }

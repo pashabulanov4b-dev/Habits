@@ -306,6 +306,21 @@ test('MCP: initialize, add_task, add_shift, list_schedule, update/delete', async
   assert.equal(l.structuredContent.days[1].items[0].type, 'shift');
 });
 
+test('MCP: get_sleep показує журнал сну', async () => {
+  const { makeMcp, serveMcp } = await import('../api/_lib/mcp.js');
+  const sj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]));
+  const sl = sj({ 's-d-2026-12-25': { id: 's-d-2026-12-25', kind: 'day', date: '2026-12-25', bed: '04:30', wake: '13:00', naps: [{ at: '18:00', min: 30 }] },
+    's-d-2026-12-24': { id: 's-d-2026-12-24', kind: 'day', date: '2026-12-24', nosleep: true } });
+  const h = makeMcp({ tasks: async () => ({}), putTasks: async () => {}, places: async () => ({}), putPlaces: async () => {}, sleep: async () => sl });
+  const r = (await serveMcp({ method: 'POST', uid: 'u-' + 'a'.repeat(32), body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_sleep', arguments: { date: '2026-12-25', days: 3 } } } }, h)).json.result;
+  assert.equal(r.isError, false);
+  const d = r.structuredContent.days;
+  assert.deepEqual(d.map((x) => x.date), ['2026-12-23', '2026-12-24', '2026-12-25']);
+  assert.equal(d[0].logged, false);
+  assert.equal(d[1].no_sleep, true);
+  assert.deepEqual([d[2].went_to_bed, d[2].woke_up, d[2].slept, d[2].nap_total], ['04:30', '13:00', '8 год 30 хв', '0 год 30 хв']);
+});
+
 import { isNightShift } from '../public/js/workcore.js';
 
 test('режим сну: перед ранньою зміною відбій раніше, нічна зміна без оцінки', () => {

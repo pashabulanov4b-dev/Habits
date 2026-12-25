@@ -8,7 +8,8 @@ const handle = redis && makeMcp({
   tasks: async (uid) => (await redis.hgetall(keys.tasks(uid))) || {},
   putTasks: (uid, w) => redis.hset(keys.tasks(uid), stringify(w)),
   places: async (uid) => (await redis.hgetall(keys.places(uid))) || {},
-  putPlaces: (uid, w) => redis.hset(keys.places(uid), stringify(w))
+  putPlaces: (uid, w) => redis.hset(keys.places(uid), stringify(w)),
+  sleep: async (uid) => (await redis.hgetall(keys.sleep(uid))) || {}
 });
 
 export default async function handler(req, res) {

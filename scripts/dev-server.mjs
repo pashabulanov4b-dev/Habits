@@ -19,7 +19,8 @@ const mcpKeys = new Map(), mcpOf = new Map();
 const sj = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, JSON.stringify(v)]));
 const mcp = makeMcp({
   tasks: async (uid) => hgetall(`u:${uid}:t`), putTasks: async (uid, w) => hset(`u:${uid}:t`, sj(w)),
-  places: async (uid) => hgetall(`u:${uid}:p`), putPlaces: async (uid, w) => hset(`u:${uid}:p`, sj(w))
+  places: async (uid) => hgetall(`u:${uid}:p`), putPlaces: async (uid, w) => hset(`u:${uid}:p`, sj(w)),
+  sleep: async (uid) => hgetall(`u:${uid}:s`)
 });
 
 async function body(req) {
