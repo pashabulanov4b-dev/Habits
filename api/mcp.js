@@ -12,8 +12,11 @@ const handle = redis && makeMcp({
   sleep: async (uid) => (await redis.hgetall(keys.sleep(uid))) || {}
 });
 
+const HUD_RE = /^https:\/\/holo-stina[a-z0-9-]*-pavlik2\.vercel\.app$/;   // Голо-стіна читає звідси розклад
+function hudCors(req, res) { const o = req.headers && req.headers.origin; if (o && HUD_RE.test(o)) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type'); } return req.method === 'OPTIONS' ? (res.status(204).end(), true) : false; }
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  if (hudCors(req, res)) return;
   if (!redis) return res.status(500).json({ error: 'no db' });
   const key = String(req.query.key || '');
   const uid = KEY_RE.test(key) ? await redis.get(keys.mcp(key)) : null;
