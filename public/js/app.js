@@ -655,8 +655,15 @@ function repeatLabel(days) {
   if (d.join() === '0,6') return 'на вихідних';
   return 'щотижня: ' + WD_ORDER.filter((x) => d.includes(x)).map((x) => WD_SHORT[x].toLowerCase()).join(', ');
 }
-async function generateInstances() {
-  const end = addDays(S.today, RULE_AHEAD);
+const RULE_MAX = 400; // далі цього календар повторювані справи не дорисовує
+let ruleHorizon = '';  // до якої дати копії вже створені
+async function generateInstances(until = '') {
+  const base = addDays(S.today, RULE_AHEAD);
+  const cap = addDays(S.today, RULE_MAX);
+  let end = until > base ? until : base;
+  if (end > cap) end = cap;
+  if (ruleHorizon > end) end = ruleHorizon;
+  ruleHorizon = end;
   const recs = [];
   for (const r of S.rules) {
     for (let d = r.date > S.today ? r.date : S.today; d <= end; d = addDays(d, 1)) {
@@ -672,12 +679,18 @@ async function generateInstances() {
   }
   if (recs.length) { await db.putMany('tasks', recs.map((t) => ({ ...t }))); scheduleSync(); }
 }
+// Календар гортнули далі ніж на 30 днів — дорисовуємо копії повторюваних справ до кінця цього місяця
+function ensureRulesFor(first) {
+  const last = keyOf(new Date(first.getFullYear(), first.getMonth() + 1, 0));
+  if (last > ruleHorizon && S.rules.length) generateInstances(last);
+}
 async function putRule(r) {
   Object.assign(r, { updatedAt: Date.now(), dirty: true });
   await db.put('tasks', { ...r });
   S.taskIds.add(r.id);
   if (r.deleted) S.rules = S.rules.filter((x) => x.id !== r.id);
   else if (!S.rules.includes(r)) S.rules.push(r);
+  ruleHorizon = ''; // нове чи змінене правило — копії треба перестворити до потрібної дати
   scheduleSync();
 }
 async function createRule(fields) {
@@ -918,15 +931,14 @@ function aheadHTML() {
 function calCardHTML(sel = null, { nav = true } = {}) {
   const t0 = parseKey(S.today);
   const first = new Date(t0.getFullYear(), t0.getMonth() + S.calOffset, 1);
+  ensureRulesFor(first);
   const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const offset = (first.getDay() + 6) % 7;
-  let busy = 0, total = 0;
   const cells = [];
   for (let k = 0; k < offset; k++) cells.push('<div></div>');
   for (let n = 1; n <= days; n++) {
     const d = keyOf(new Date(first.getFullYear(), first.getMonth(), n));
     const st = dayState(d);
-    if (st) { busy++; total += st.total; }
     cells.push(`<button class="ccell${st ? ' has' : ''}${st && st.imp ? ' imp' : ''}${d === S.today ? ' today' : ''}${d < S.today ? ' past' : ''}${d === sel ? ' sel' : ''}" data-act="plan-open" data-date="${d}" aria-label="${esc(fmtLong.format(parseKey(d)))}${st ? ', завдань: ' + st.total : ', вільно'}">
       <span>${n}</span>${dayLines(d, st)}</button>`);
   }
@@ -953,6 +965,7 @@ function nextCardHTML() {
 function renderPlanCal(el) {
   const t0 = parseKey(S.today);
   const first = new Date(t0.getFullYear(), t0.getMonth() + S.calOffset, 1);
+  ensureRulesFor(first);
   const sel = S.planDate;
   const list = tasksOn(sel).sort(byTime);
   const busy = new Set(S.tasks.filter((t) => t.date.startsWith(keyOf(first).slice(0, 7))).map((t) => t.date)).size;
@@ -1083,6 +1096,7 @@ function openTaskSheet(task = null, date = S.today, opts = {}) {
         + `<button type="button" class="chip glass${other ? ' on' : ''}" data-cal-toggle>${ICAL}${other ? esc(fmtShortDM.format(parseKey(sel))) : 'Дата'}</button>`;
       // календар
       const first = new Date(t0.getFullYear(), t0.getMonth() + calOff, 1);
+      ensureRulesFor(first);
       const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
       const off = (first.getDay() + 6) % 7;
       let cells = '';
@@ -2755,14 +2769,28 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
 window.addEventListener('resize', () => { moveIndicator(); });
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; if (S.tab === 'day') rerender(); });
 
+// Новий день: коли повернувся в застосунок або він просто відкритий опівночі (Mac, проєктор)
+function rollDay() {
+  const now = todayKey();
+  if (now === S.today) return false;
+  if (S.planDate === S.today) S.planDate = now;
+  S.today = now;
+  ruleHorizon = '';
+  generateInstances().then(rerenderAnimated).then(maybeAskSleep);
+  return true;
+}
+let midnightTimer = 0;
+function armMidnight() {
+  clearTimeout(midnightTimer);
+  const n = new Date();
+  const next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 5);
+  midnightTimer = setTimeout(() => { rollDay(); armMidnight(); }, next - n);
+}
+armMidnight();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  const now = todayKey();
-  if (now !== S.today) {
-    if (S.planDate === S.today) S.planDate = now;
-    S.today = now;
-    generateInstances().then(rerenderAnimated).then(maybeAskSleep);
-  } else maybeAskSleep();
+  armMidnight(); // таймери в сні можуть «заснути» разом із пристроєм
+  if (!rollDay()) maybeAskSleep();
 });
 
 function onServerMerge() {
