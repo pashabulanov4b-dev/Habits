@@ -2,6 +2,7 @@ import { db, requestPersistence } from './db.js';
 import { initSync, scheduleSync, syncNow, onSyncStatus, getUserId, adoptUserId } from './sync.js';
 import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from './notify.js';
 import { openIntro, maybeShowIntro } from './intro.js';
+import { openWrapped } from './wrapped.js';
 import * as M from './motion.js';
 import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX, cleanNaps, napMinutes, napLength, napOverlaps, napEffect, NAPS_PER_DAY, driftOn, DRIFT_PAUSE, DRIFT_LOOK } from './sleepcore.js';
 import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, isNightShift, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
@@ -2120,6 +2121,51 @@ function sleepTraitsHTML(last) {
   const t = sleepTraits(last);
   return `<div class="sl-traits"><b class="st-title">${esc(t.title)}</b><ul>${t.lines.map((l) => `<li>${l}</li>`).join('')}</ul></div>`;
 }
+const fmtBy = (m) => (m == null ? '—' : Math.abs(m) <= 15 ? 'вчасно' : `${m > 0 ? '+' : '−'}${fmtMin(Math.abs(m))}`);
+function openSleepWrapped() {
+  const { last, now, before } = sleepScore();
+  if (now.score == null) { openScoreSheet(); return; }
+  const cols = weekCols(last);
+  const chart = (weekChartHTML(last).match(/<svg[\s\S]*<\/svg>/) || [''])[0];
+  const avg = (a) => (a.length ? Math.round(a.reduce((x, v) => x + v, 0) / a.length) : null);
+  const valid = cols.filter((c) => c.p && !c.p.recover);
+  const wakeBy = avg(valid.filter((c) => c.act).map((c) => toMin(c.r.wake) - toMin(c.p.wake)));
+  const bedBy = avg(cols.filter((c) => c.act && c.plan).map((c) => c.act[0] - c.plan[0]));
+  const sleepAvg = avg(cols.filter((c) => c.dur != null).map((c) => c.dur)) || 0;
+  const need = needOf(S.sleepCfg);
+  const dots = cols.map((c) => (!c.p || c.p.recover ? null : c.act ? toMin(c.r.wake) - toMin(c.p.wake) <= WAKE_GRACE : c.r.nosleep ? false : null));
+  const logged = dots.filter((x) => x != null).length, onTime = dots.filter((x) => x === true).length;
+  const scored = cols.filter((c) => c.x);
+  const night = (c) => c && { d: c.d, wd: cap(fmtWeekday.format(parseKey(c.d))), scoreText: dec(c.x.score), bed: c.r.bed, wake: c.r.wake, nosleep: !!c.x.nosleep };
+  const best = night([...scored].sort((a, b) => b.x.score - a.x.score)[0]);
+  const worst = night([...scored].sort((a, b) => a.x.score - b.x.score)[0]);
+  const trend = before.score != null ? Math.round((now.score - before.score) * 10) / 10 : 0;
+  // висновок і одна дія
+  const ds = driftState(), p = sleepPlan();
+  let verdict;
+  if (ds && ds.kind === 'drift') verdict = { title: 'Режим зʼїхав', text: `Підйом пізніше плану на ~${fmtMin(ds.dr.lateMin || Math.max(0, wakeBy || 0))}. Відновлення почнеться з ${ds.dr.start} і щоранку повертатиме тебе ближче до плану.`, action: 'recover', actionLabel: 'Увімкнути відновлення' };
+  else if (ds && ds.kind === 'rec') verdict = { title: 'Ти на шляху назад', text: `До плану ${fmtMin(ds.p.recovery.left)}. Завтра головне — підйом о ${ds.p.wake}.`, action: '', actionLabel: '' };
+  else if (now.score >= 7.5) verdict = { title: 'Режим тримається', text: `Так тримати. Наступна ціль — підйом о ${p ? p.levelWake : '—'} без запізнень.`, action: '', actionLabel: '' };
+  else verdict = { title: 'Режим хитається', text: `Один якір на тиждень: підйом о ${p ? p.wake : '—'} щоранку, навіть після пізнього відбою.`, action: '', actionLabel: '' };
+  M.pop?.(document.querySelector('.sn-ring'));
+  openWrapped({
+    score: now.score, word: scoreWord(now.score), trend, trendText: dec(Math.abs(trend)),
+    chart, wakeBy, wakeByText: fmtBy(wakeBy), bedByText: bedBy == null ? '' : fmtBy(bedBy),
+    sleepAvg, sleepAvgText: sleepAvg ? fmtDur(sleepAvg) : '—', need, needText: fmtDur(need),
+    dots, onTime, logged, onTimeWord: plural(logged, 'ранку', 'ранків', 'ранків'),
+    best, worst, nightsText: best && worst && best.d !== worst.d ? `Різниця між ними — ${dec(Number(best.scoreText.replace(',', '.')) - Number(worst.scoreText.replace(',', '.')))} бала.` : 'Рівний тиждень.',
+    verdict
+  }, {
+    onDetails: openScoreSheet,
+    onAction: async (k) => {
+      if (k === 'recover' && ds && ds.dr) {
+        await saveSleepCfg({ recovery: { from: S.today, wake: ds.dr.start, total: ds.dr.left }, pauseUntil: '' });
+        toast(`Відновлення: підйом о ${ds.dr.start}, далі раніше`);
+        rerenderAnimated();
+      }
+    }
+  });
+}
 function openScoreSheet() {
   const { last, now, before } = sleepScore();
   const trend = now.score != null && before.score != null ? Math.round((now.score - before.score) * 10) / 10 : null;
@@ -2183,7 +2229,7 @@ function driftBannerHTML(ds = driftState()) {
 }
 
 /* ===== Підсумок тижня: графік сну відносно плану + якість ночей ===== */
-function weekChartHTML(last) {
+function weekCols(last) {
   const cfg = S.sleepCfg, days = sleepDaysAll();
   const cols = [];
   for (let i = 6; i >= 0; i--) {
@@ -2196,6 +2242,10 @@ function weekChartHTML(last) {
     const plan = pdur != null ? sjSpan(pp.bed, pdur) : null;
     cols.push({ d, r, p, x, act, plan, dur });
   }
+  return cols;
+}
+function weekChartHTML(last) {
+  const cols = weekCols(last);
   const spans = cols.flatMap((c) => [c.act, c.plan].filter(Boolean));
   if (!spans.length) return '';
   let lo = Math.min(...spans.map((s) => s[0])), hi = Math.max(...spans.map((s) => s[1]));
@@ -2209,7 +2259,7 @@ function weekChartHTML(last) {
   }
   cols.forEach((c, i) => {
     const cx = left + cw * i + cw / 2, bw = Math.min(22, cw - 10);
-    if (c.plan) g += `<rect x="${cx - bw / 2 - 3}" y="${y(c.plan[0])}" width="${bw + 6}" height="${y(c.plan[1]) - y(c.plan[0])}" rx="7" fill="none" stroke="var(--sand)" stroke-opacity=".45" stroke-dasharray="3 3"/>`;
+    if (c.plan) g += `<rect x="${cx - bw / 2 - 3}" y="${y(c.plan[0])}" width="${bw + 6}" height="${y(c.plan[1]) - y(c.plan[0])}" rx="7" class="wplan" fill="none" stroke="var(--sand)" stroke-opacity=".45" stroke-dasharray="3 3"/>`;
     if (c.act) g += `<rect class="wbar" style="--i:${i}" x="${cx - bw / 2}" y="${y(c.act[0])}" width="${bw}" height="${Math.max(3, y(c.act[1]) - y(c.act[0]))}" rx="5" fill="${tone(c.x && c.x.score)}"/>`;
     else if (c.r.nosleep) g += `<text x="${cx}" y="${(top + H - bot) / 2}" text-anchor="middle" class="wn">✕</text>`;
     if (c.x) g += `<text x="${cx}" y="${top - 6}" text-anchor="middle" class="ws" fill="${tone(c.x.score)}">${dec(c.x.score)}</text>`;
@@ -2709,7 +2759,7 @@ views.addEventListener('click', async (e) => {
   } else if (act === 'sleep-setup') {
     openSleepSetup();
   } else if (act === 'sleep-score') {
-    openScoreSheet();
+    openSleepWrapped();
   } else if (act === 'sleep-week') {
     openWeekSheet();
   } else if (act === 'sleep-back') {

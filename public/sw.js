@@ -1,6 +1,6 @@
 // Service worker: застосунок відкривається без інтернету + приймає push-сповіщення.
 // Після зміни списку файлів збільш VERSION.
-const VERSION = 'v60';
+const VERSION = 'v61';
 const CACHE = 'habits-' + VERSION;
 const SHELL = [
   '/',
@@ -16,6 +16,7 @@ const SHELL = [
   '/js/workcore.js',
   '/js/intro.js',
   '/js/motion.js',
+  '/js/wrapped.js',
   '/js/vendor/anime.es.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',

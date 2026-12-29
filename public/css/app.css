@@ -1890,3 +1890,75 @@ button, input, textarea, select { font-family: var(--sans); }
 @media (prefers-reduced-motion: reduce) { .wchart .wbar, .sd-bar i { animation: none; } }
 .wchart .whit { cursor: pointer; }
 .wchart .whit:active { fill: rgba(242,235,221,.05); }
+
+/* ===== Сон Wrapped ===== */
+body.wr-open { overflow: hidden; }
+.wr { position: fixed; inset: 0; z-index: 400; background: #070A08; color: #F2EBDD; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.wr-bars { position: absolute; z-index: 3; top: calc(var(--safe-top) + 10px); left: 14px; right: 14px; display: flex; gap: 5px; }
+.wr-bars i { flex: 1; height: 3px; border-radius: 2px; background: rgba(242,235,221,.22); overflow: hidden; }
+.wr-bars b { display: block; height: 100%; background: #F2EBDD; transform-origin: left; transform: scaleX(0); }
+.wr-x { position: absolute; z-index: 4; top: calc(var(--safe-top) + 22px); right: 10px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 22px; }
+.wr-x svg { width: 20px; height: 20px; fill: none; stroke: #F2EBDD; stroke-width: 2.4; stroke-linecap: round; }
+.wr-nav { position: absolute; z-index: 2; top: 70px; bottom: 0; width: 30%; background: none; }
+.wr-nav.prev { left: 0; } .wr-nav.next { right: 0; width: 70%; }
+.wr-stage { position: absolute; inset: 0; }
+.wr-s { position: absolute; inset: 0; padding: calc(var(--safe-top) + 84px) 28px calc(var(--safe-bottom) + 40px); display: flex; flex-direction: column; justify-content: center; gap: 18px; opacity: 0; visibility: hidden; transition: opacity .35s ease, visibility 0s .35s; }
+.wr-s.on { opacity: 1; visibility: visible; transition: opacity .35s ease; }
+.wr-s > * { max-width: 520px; width: 100%; margin-inline: auto; }
+/* фон кожного слайда — своя «пора ночі» в палітрі Ліс і пісок */
+.wr-s.c1 { background: radial-gradient(120% 70% at 50% 18%, #2D4430 0%, #142017 55%, #090D0A 100%); }
+.wr-s.c2 { background: radial-gradient(110% 60% at 20% 0%, #1F3240 0%, #10181E 55%, #07090B 100%); }
+.wr-s.c3 { background: radial-gradient(120% 70% at 80% 10%, #4A3A22 0%, #1E1810 60%, #0A0806 100%); }
+.wr-s.c4 { background: radial-gradient(120% 70% at 50% 100%, #3E5A3F 0%, #18231A 55%, #080B08 100%); }
+.wr-s.c5 { background: radial-gradient(130% 80% at 50% 0%, #E8DAB9 0%, #D9C7A3 45%, #B9A27A 100%); color: #10150F; }
+.wr-k { font-size: 13px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; opacity: .7; }
+.wr-h { font-size: clamp(34px, 10vw, 52px); font-weight: 800; letter-spacing: -.035em; line-height: 1.02; }
+.wr-h.sm { font-size: clamp(26px, 7.4vw, 38px); }
+.wr-h em { font-style: normal; color: #E3B98A; }
+.wr-p { font-size: 15px; line-height: 1.45; opacity: .78; }
+.wr-p.lg { font-size: 19px; opacity: .85; }
+.wr-p b { opacity: 1; font-weight: 800; }
+.wr-chip { align-self: flex-start; width: auto !important; margin-inline: 0 !important; padding: 8px 14px; border-radius: 99px; font-size: 14px; font-weight: 800; background: rgba(242,235,221,.1); }
+.wr-chip.up { color: #A9CFA2; } .wr-chip.down { color: #E59A86; }
+/* слайд 1: кільце оцінки */
+.wr-ring { position: relative; width: min(66vw, 280px) !important; aspect-ratio: 1; margin: 6px 0 0 !important; display: grid; place-items: center; }
+.wr-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.wr-ring circle { fill: none; stroke-width: 12; stroke-linecap: round; }
+.wr-ring .bg { stroke: rgba(242,235,221,.1); }
+.wr-ring .fg { stroke: #D9C7A3; stroke-dasharray: 540.4; stroke-dashoffset: calc(540.4 * (1 - var(--p))); }
+.wr-num { font-size: clamp(64px, 21vw, 104px); font-weight: 800; letter-spacing: -.05em; line-height: 1; font-variant-numeric: tabular-nums; }
+.wr-ring small { position: absolute; bottom: 26%; font-size: 14px; font-weight: 700; opacity: .6; }
+/* слайд 2: графік */
+.wr-chart { background: rgba(255,255,255,.04); border-radius: 22px; padding: 12px 10px 6px; }
+.wr .wchart text { fill: rgba(242,235,221,.5); }
+.wr .wchart .wbar { animation: none; transform-box: fill-box; transform-origin: top; }
+.wr .wchart .whit { pointer-events: none; }
+/* слайд 3: ночі */
+.wr-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; perspective: 900px; }
+.wr-night { border-radius: 24px; padding: 18px 16px; display: flex; flex-direction: column; gap: 6px; min-height: 200px; background: rgba(255,255,255,.06); border: 1px solid rgba(242,235,221,.08); }
+.wr-night.best { background: linear-gradient(160deg, rgba(140,169,140,.32), rgba(140,169,140,.06)); }
+.wr-night.worst { background: linear-gradient(160deg, rgba(192,112,94,.32), rgba(192,112,94,.06)); }
+.wr-night small { font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
+.wr-night b { font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
+.wr-sc { font-size: 54px; font-weight: 800; letter-spacing: -.04em; line-height: 1; margin-top: auto; display: inline-block; transform-origin: left bottom; }
+.wr-night em { font-style: normal; font-size: 13.5px; font-weight: 700; opacity: .75; font-variant-numeric: tabular-nums; }
+/* слайд 4: сон і ранки */
+.wr-big { display: flex; flex-direction: column; gap: 6px; }
+.wr-big b { font-size: clamp(46px, 14vw, 72px); font-weight: 800; letter-spacing: -.04em; line-height: 1; transform-origin: left center; display: inline-block; }
+.wr-big small { font-size: 14px; font-weight: 700; opacity: .65; }
+.wr-meter { position: relative; height: 14px; border-radius: 7px; background: rgba(242,235,221,.1); }
+.wr-meter i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--w); border-radius: 7px; background: linear-gradient(90deg, #8CA98C, #D9C7A3); transform-origin: left; }
+.wr-meter u { position: absolute; top: -6px; bottom: -6px; width: 2px; border-radius: 1px; background: #F2EBDD; }
+.wr-dots { display: flex; gap: 10px; margin-top: 10px; }
+.wr-dots i { width: 30px; height: 30px; border-radius: 15px; background: rgba(242,235,221,.1); }
+.wr-dots i.ok { background: #8CA98C; } .wr-dots i.no { background: #C0705E; }
+/* слайд 5: підсумок */
+.wr-btns { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; position: relative; z-index: 5; }
+.wr-act { padding: 18px; border-radius: 20px; background: #10150F; color: #F2EBDD; font-size: 17px; font-weight: 800; }
+.wr-link { padding: 14px; border-radius: 18px; font-size: 15px; font-weight: 800; color: inherit; background: rgba(16,21,15,.08); }
+.wr-s.c5 .wr-k { opacity: .55; }
+.wr-s.c5 .wr-btns, .wr-s.c5 .wr-act, .wr-s.c5 .wr-link { pointer-events: auto; }
+@media (min-width: 900px) { .wr-s { padding-inline: 18vw; } }
+.wr.light .wr-x svg { stroke: #10150F; }
+.wr.light .wr-bars i { background: rgba(16,21,15,.18); } .wr.light .wr-bars b { background: #10150F; }
+.wr-bars b, .wr-x svg { transition: background .3s, stroke .3s; }
