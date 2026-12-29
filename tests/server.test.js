@@ -202,7 +202,8 @@ test('режим сну: оцінка 1–10', () => {
   const cfg = { active: true, start: '2026-10-12' };
   const full = (w, b) => { const d = logOf('2026-10-12', Array(7).fill(w)); for (const r of Object.values(d)) r.bed = b; return d; };
   assert.equal(scoreOn(cfg, full('10:30', '02:30'), '2026-10-18').score, 10);
-  assert.equal(scoreOn(cfg, full('18:00', '09:00'), '2026-10-18').score, 1);
+  // режим зірваний, але 9 год сну — лишається лише бал за тривалість
+  assert.ok(scoreOn(cfg, full('18:00', '09:00'), '2026-10-18').score < 4);
   const few = logOf('2026-10-12', ['10:30', '10:30']);
   assert.equal(scoreOn(cfg, few, '2026-10-18').score, null);
   assert.equal(nightScore(cfg, few, '2026-10-12').score, 10);  // відбій не записано — лише підйом
@@ -437,4 +438,24 @@ test('Сон: зрив режиму і відновлення', () => {
   assert.ok(n.some((x) => x.key === 'drift'));
   const n2 = dueSleep2({ ...cfg, notif: {} }, days, { date: '2026-12-28', minutes: at + 3 }, { drift: Date.now() - 864e5 }, Date.now());
   assert.ok(!n2.some((x) => x.key === 'drift'));
+});
+
+import { nightScore as ns2, durPart, wakeDelta } from '../public/js/sleepcore.js';
+test('Сон: оцінка враховує тривалість, короткі ночі й підйом «через північ»', () => {
+  const cfg = { active: true, start: '2026-12-20', curBed: '03:00', curWake: '11:00', tgtBed: '00:00', tgtWake: '06:30' };
+  const days = {};
+  // план першого рівня: підйом 09:55, відбій 02:15
+  days['2026-12-21'] = { date: '2026-12-21', bed: '02:15', wake: '09:55' };      // за планом, 7 год 40 хв
+  days['2026-12-22'] = { date: '2026-12-22', bed: '00:00', wake: '00:00' };      // той самий баг: 0 год
+  days['2026-12-23'] = { date: '2026-12-23', bed: '07:00', wake: '09:55' };      // вчасно, але 2 год 55 хв сну
+  days['2026-12-24'] = { date: '2026-12-24', bed: '22:00', wake: '09:55' };      // 11 год 55 хв — пересип
+  const s = (d) => ns2(cfg, days, d).score;
+  assert.ok(s('2026-12-21') > 9.9);
+  assert.ok(s('2026-12-22') <= 2, 'ніч на 0 год не може мати 10: ' + s('2026-12-22'));
+  assert.ok(s('2026-12-23') <= 2);
+  assert.ok(s('2026-12-24') < 9.5 && s('2026-12-24') > 7);
+  assert.equal(wakeDelta('00:00', '09:25') > 0, true);  // 00:00 — не «раніше плану»
+  assert.equal(wakeDelta('08:00', '09:25'), -85);       // справжній ранній підйом лишається раннім
+  assert.equal(durPart(450, 450), 1);
+  assert.equal(durPart(240, 450), 0);
 });

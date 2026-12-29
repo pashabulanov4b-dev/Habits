@@ -1962,3 +1962,4 @@ body.wr-open { overflow: hidden; }
 .wr.light .wr-x svg { stroke: #10150F; }
 .wr.light .wr-bars i { background: rgba(16,21,15,.18); } .wr.light .wr-bars b { background: #10150F; }
 .wr-bars b, .wr-x svg { transition: background .3s, stroke .3s; }
+.amount-status b.bad { color: #E59A86; }

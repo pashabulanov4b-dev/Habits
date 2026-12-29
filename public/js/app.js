@@ -4,7 +4,7 @@ import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from
 import { openIntro, maybeShowIntro } from './intro.js';
 import { openWrapped } from './wrapped.js';
 import * as M from './motion.js';
-import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX, cleanNaps, napMinutes, napLength, napOverlaps, napEffect, NAPS_PER_DAY, driftOn, DRIFT_PAUSE, DRIFT_LOOK } from './sleepcore.js';
+import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX, cleanNaps, napMinutes, napLength, napOverlaps, napEffect, NAPS_PER_DAY, driftOn, DRIFT_PAUSE, DRIFT_LOOK, wakeDelta, nightMinutes, SHORT_NIGHT } from './sleepcore.js';
 import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, isNightShift, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
 
 /* ================= Дати ================= */
@@ -1956,7 +1956,8 @@ function sleepHint(p) {
 function wakeOk(d) {
   const w = (S.sleepDays[d] || {}).wake;
   const p = sleepPlan(d);
-  return !!(p && isTime(w) && toMin(w) - toMin(p.wake) <= WAKE_GRACE);
+  const r = S.sleepDays[d] || {};
+  return !!(p && isTime(w) && wakeDelta(w, p.wake) <= WAKE_GRACE && !(nightMinutes(r.bed, w) < SHORT_NIGHT));
 }
 function onTimeIn(from, to) {
   const all = sleepDaysAll();
@@ -2004,16 +2005,19 @@ function openMorningSheet(date = S.today) {
     const q = (k) => sheet.querySelector(k);
     const paint = () => {
       const b = q('[data-bed]').value, w = q('[data-wake]').value;
-      const dur = sleepMinutes(b, w);
-      let v = dur != null ? `Сон: <b class="ok">${fmtDur(dur)}</b>` : '';
-      if (p && !p.recover && isTime(w)) v += toMin(w) - toMin(p.wake) <= WAKE_GRACE ? ' · <b class="ok">встав вчасно</b>' : ' · пізніше плану';
+      const dur = nightMinutes(b, w);
+      let v = dur != null ? `Сон: <b class="${dur < SHORT_NIGHT ? 'bad' : 'ok'}">${fmtDur(dur)}</b>` : '';
+      if (p && !p.recover && isTime(w) && dur !== 0) v += wakeDelta(w, p.wake) <= WAKE_GRACE ? ' · <b class="ok">встав вчасно</b>' : ' · пізніше плану';
       q('[data-verdict]').innerHTML = v;
+      guard.reset();
     };
+    const guard = shortGuard(q('[data-ok]'), q('[data-verdict]'));
     sheet.querySelectorAll('input').forEach((i) => i.addEventListener('input', paint));
     paint();
     q('[data-ok]').addEventListener('click', async () => {
       const b = q('[data-bed]').value, w = q('[data-wake]').value;
       if (!isTime(w)) { q('[data-wake]').focus(); return; }
+      if (!guard.ok(b, w)) return;
       await setSleepDay(date, { bed: isTime(b) ? b : '', wake: w, nosleep: false });
       markAsked();
       closeSheet();
@@ -2029,6 +2033,23 @@ function openMorningSheet(date = S.today) {
     });
     q('[data-skip]').addEventListener('click', () => { markAsked(); closeSheet(); });
   });
+}
+// Захист від помилкового запису: однакові відбій і підйом або сну менше години — спершу перепитуємо
+function shortGuard(btn, out) {
+  const label = btn.textContent;
+  let armed = false;
+  return {
+    reset() { if (armed) { armed = false; btn.textContent = label; } },
+    ok(b, w) {
+      const d = nightMinutes(b, w);
+      if (armed || d == null || d >= 60) return true;
+      armed = true;
+      out.innerHTML = `<b class="bad">${d === 0 ? 'Відбій і підйом однакові' : 'Менше години сну'}.</b> Помилка в часі? Якщо не спав — натисни «Не спав цієї ночі».`;
+      btn.textContent = 'Так, зберегти як є';
+      M.nudge?.(out);
+      return false;
+    }
+  };
 }
 // Рівень вручну: з сьогоднішнього дня, минулі дні лишаються з тим рівнем, що був
 async function setSleepLevel(lvl) {
@@ -2129,11 +2150,11 @@ function openSleepWrapped() {
   const chart = (weekChartHTML(last).match(/<svg[\s\S]*<\/svg>/) || [''])[0];
   const avg = (a) => (a.length ? Math.round(a.reduce((x, v) => x + v, 0) / a.length) : null);
   const valid = cols.filter((c) => c.p && !c.p.recover);
-  const wakeBy = avg(valid.filter((c) => c.act).map((c) => toMin(c.r.wake) - toMin(c.p.wake)));
+  const wakeBy = avg(valid.filter((c) => c.act).map((c) => wakeDelta(c.r.wake, c.p.wake)));
   const bedBy = avg(cols.filter((c) => c.act && c.plan).map((c) => c.act[0] - c.plan[0]));
   const sleepAvg = avg(cols.filter((c) => c.dur != null).map((c) => c.dur)) || 0;
   const need = needOf(S.sleepCfg);
-  const dots = cols.map((c) => (!c.p || c.p.recover ? null : c.act ? toMin(c.r.wake) - toMin(c.p.wake) <= WAKE_GRACE : c.r.nosleep ? false : null));
+  const dots = cols.map((c) => (!c.p || c.p.recover ? null : c.act ? wakeDelta(c.r.wake, c.p.wake) <= WAKE_GRACE : c.r.nosleep ? false : null));
   const logged = dots.filter((x) => x != null).length, onTime = dots.filter((x) => x === true).length;
   const scored = cols.filter((c) => c.x);
   const night = (c) => c && { d: c.d, wd: cap(fmtWeekday.format(parseKey(c.d))), scoreText: dec(c.x.score), bed: c.r.bed, wake: c.r.wake, nosleep: !!c.x.nosleep };
@@ -2176,7 +2197,8 @@ function openScoreSheet() {
     <div class="amount-sub">${head}</div>
     ${weekChartHTML(last) || '<div class="calfree">Ще немає записаних ночей</div>'}
     <details class="sl-how"><summary>Як рахується оцінка</summary>
-      <p>Від 1 до 10: наскільки ти тримався плану. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину. Ніч без сну — 1.</p>
+      <p>Від 1 до 10: режим і скільки ти спав. Підйом важить 45%, відбій 25%, тривалість сну 30%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину.</p>
+      <p>Тривалість: повний бал від норми −30 хв до норми +1,5 год, менше — до нуля на 4 год сну, пересип знижує мʼякше. Сну менше 3 год — ніч не вище 2. Ніч без сну — 1.</p>
       <p>Колір стовпчика — оцінка ночі: зелений — за планом, бронзовий — з запізненням, червоний — режим зірвався.</p>
       <p>План трохи підлаштовується під останні ранки, але не більше ніж на ${fmtMin(ADAPT_MAX)}. Новий рівень відкривають ${LEVEL_DAYS} ранків у межах самого рівня. Один зрив прогрес не скидає, два поспіль — скидають.</p>
     </details>`, (sheet) => {
@@ -2268,12 +2290,12 @@ function weekChartHTML(last) {
   });
   // підсумок: середні відбій/підйом проти плану, сон, оцінка проти минулого тижня
   const avg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null);
-  const wakeBy = avg(cols.filter((c) => c.act && c.p && !c.p.recover).map((c) => toMin(c.r.wake) - toMin(c.p.wake)));
+  const wakeBy = avg(cols.filter((c) => c.act && c.p && !c.p.recover).map((c) => wakeDelta(c.r.wake, c.p.wake)));
   const bedBy = avg(cols.filter((c) => c.act && c.plan).map((c) => c.act[0] - c.plan[0]));
   const sleepAvg = avg(cols.filter((c) => c.dur != null).map((c) => c.dur));
   const loggedCols = cols.filter((c) => c.p && !c.p.recover && (c.act || c.r.nosleep));
   const logged = loggedCols.length;
-  const onTime = loggedCols.filter((c) => c.act && toMin(c.r.wake) - toMin(c.p.wake) <= WAKE_GRACE).length;
+  const onTime = loggedCols.filter((c) => c.act && wakeDelta(c.r.wake, c.p.wake) <= WAKE_GRACE).length;
   const by = (m) => (m == null ? '—' : Math.abs(m) <= 15 ? 'вчасно' : `${m > 0 ? '+' : '−'}${fmtMin(Math.abs(m))}`);
   return `<div class="sl-week">
     <div class="sl-ch-h"><b>Як рухався сон</b><span>пунктир — план · тапни ніч</span></div>
@@ -2618,11 +2640,13 @@ function openSleepDaySheet(date, done = null) {
       await setSleepDay(date, r.nosleep ? { nosleep: false } : { bed: '', wake: '', nosleep: true });
       closeSheet(); toast(r.nosleep ? 'Прибрано' : 'Записано: ніч без сну'); rerender(); if (done) done();
     });
-    const paint = () => { const d = sleepMinutes(q('[data-bed]').value, q('[data-wake]').value); q('[data-dur]').innerHTML = d != null ? `Сон: <b class="ok">${fmtDur(d)}</b>` : ''; };
+    const guard = shortGuard(q('[data-ok]'), q('[data-dur]'));
+    const paint = () => { const d = nightMinutes(q('[data-bed]').value, q('[data-wake]').value); q('[data-dur]').innerHTML = d != null ? `Сон: <b class="${d < SHORT_NIGHT ? 'bad' : 'ok'}">${fmtDur(d)}</b>` : ''; guard.reset(); };
     sheet.querySelectorAll('input').forEach((i) => i.addEventListener('input', paint));
     paint();
     q('[data-ok]').addEventListener('click', async () => {
       const w = q('[data-wake]').value;
+      if (!guard.ok(q('[data-bed]').value, w)) return;
       await setSleepDay(date, { bed: q('[data-bed]').value, wake: w, shift: q('[data-shift]').value, ...(isTime(w) ? { nosleep: false } : {}) });
       closeSheet(); toast('Збережено'); rerender(); if (done) done();
     });

@@ -31,6 +31,14 @@ export const fromMin = (m) => {
 const bedAbs = (t) => { const m = toMin(t); return m < 12 * 60 ? m + 1440 : m; };
 const round5 = (m) => Math.round(m / 5) * 5;
 
+// Підйом відносно цілі (хв): + пізніше, − раніше. Раніше більш ніж на 4 год — це вже не «рано», а збій
+// (напр. «прокинувся о 00:00» при плані 09:25), тож рахуємо як відхилення.
+export const EARLY_OK = 240;
+export const wakeDeltaM = (w, t) => { const d = w - t; return d >= -EARLY_OK ? d : -d - EARLY_OK; };
+export const wakeDelta = (wake, target) => wakeDeltaM(toMin(wake), toMin(target));
+/** Скільки хвилин сну: однакові відбій і підйом — 0 (а не 24 год) */
+export const nightMinutes = (bed, wake) => (isTime(bed) && bed === wake ? 0 : sleepMinutes(bed, wake));
+
 const dayNum = (k) => { const [y, mo, d] = k.split('-').map(Number); return Math.round(Date.UTC(y, mo - 1, d) / 864e5); };
 export const daysBetween = (a, b) => dayNum(b) - dayNum(a);
 
@@ -88,15 +96,15 @@ function walker(cfg, days) {
       // ранок дня старту — ще до відновлення, його не рахуємо; рівень на цей час заморожений
       if (d === R.from) return;
       const lvl = toMin(stages[idx].wake);
-      const ok = !!(r && isTime(r.wake)) && toMin(r.wake) - Math.max(rec, isTime(r.shift) ? toMin(r.shift) : 0) <= WAKE_GRACE;
+      const ok = !!(r && isTime(r.wake)) && wakeDeltaM(toMin(r.wake), Math.max(rec, isTime(r.shift) ? toMin(r.shift) : 0)) <= WAKE_GRACE;
       if (ok) rec = Math.max(lvl, rec - (rec - lvl > 120 ? RECOVER_FAST : RECOVER_STEP));
       if (rec <= lvl) { rec = null; recDone = d; recent = []; }
       return;
     }
     const lvl = toMin(stages[idx].wake);
-    const ok = !!(r && isTime(r.wake)) && toMin(r.wake) - Math.max(lvl, isTime(r.shift) ? toMin(r.shift) : 0) <= WAKE_GRACE;
+    const ok = !!(r && isTime(r.wake)) && wakeDeltaM(toMin(r.wake), Math.max(lvl, isTime(r.shift) ? toMin(r.shift) : 0)) <= WAKE_GRACE;
     // медіана з трьох: один вимушений ранній підйом (чи один зрив) план не зрушить
-    if (r && isTime(r.wake)) { recent.push({ n, wake: toMin(r.wake) }); recent = recent.slice(-ADAPT_N); }
+    if (r && isTime(r.wake) && wakeDeltaM(toMin(r.wake), lvl) >= -EARLY_OK) { recent.push({ n, wake: toMin(r.wake) }); recent = recent.slice(-ADAPT_N); }
     if (ok) { got = Math.min(LEVEL_DAYS, got + 1); miss = 0; } else if (++miss >= 2) got = 0;
     if (got >= LEVEL_DAYS && idx < STAGES - 1) { idx++; got = 0; miss = 0; }
   };
@@ -146,9 +154,11 @@ export function driftOn(cfg, days, date) {
     if (!r || r.recover || r.night) continue;
     if (r.nosleep && !isTime(r.wake)) { marks.push({ d, late: true, wake: null, by: null }); continue; }
     if (!isTime(r.wake)) continue;
-    if (isTime(r.shift) && toMin(r.wake) <= toMin(r.shift) + WAKE_GRACE) { marks.push({ d, late: false }); continue; }
+    if (isTime(r.shift) && wakeDelta(r.wake, r.shift) <= WAKE_GRACE) { marks.push({ d, late: false }); continue; }
     const lvl = toMin(stagesOf(cfg)[stageOn(cfg, d, days).idx].wake);
-    const by = toMin(r.wake) - lvl;
+    const by = wakeDeltaM(toMin(r.wake), lvl);
+    const dur = nightMinutes(r.bed, r.wake);
+    if (dur != null && dur < SHORT_NIGHT) { marks.push({ d, late: true, wake: null, by: null }); continue; }
     marks.push({ d, late: by >= DRIFT_LATE, wake: toMin(r.wake), by });
   }
   const late = marks.filter((m) => m.late);
@@ -158,7 +168,7 @@ export function driftOn(cfg, days, date) {
   if (!byLate && !byScore) return null;
   const bys = late.filter((m) => m.by != null).map((m) => m.by);
   const lateMin = bys.length ? Math.round(median(bys)) : 0;
-  const wakes = late.filter((m) => m.wake != null).map((m) => m.wake);
+  const wakes = late.filter((m) => m.wake != null && m.by >= 0).map((m) => m.wake);
   // старт відновлення — як ти реально встаєш зараз (медіана), але не раніше рівня
   const lvlNow = toMin(now.stage.wake);
   const startMin = wakes.length ? Math.max(lvlNow, round5(median(wakes))) : lvlNow + now.offset;
@@ -338,19 +348,35 @@ export const SCORE_MIN = 3;        // менше записаних ночей �
 const SCORE_ZERO = 180;            // запізнення на 3 год і більше — нуль за цю частину
 const part = (late) => (late <= WAKE_GRACE ? 1 : Math.max(0, 1 - (late - WAKE_GRACE) / (SCORE_ZERO - WAKE_GRACE)));
 
-/** Одна ніч: наскільки підйом (60%) і відбій (40%) збіглися з планом. null — не записано або після нічної зміни. nosleep — 1. */
+// Оцінка ночі = підйом 45% + відбій 25% + тривалість сну 30% (є лише те, що записано — ваги перераховуються).
+// Тривалість: повний бал від норми −30 хв до норми +1,5 год; менше — до нуля на 4 год; пересип знижує мʼякше.
+// Сну менше 3 год — оцінка не вище 2: вчасний підйом після безсонної ночі не робить її хорошою.
+export const SHORT_NIGHT = 180, SHORT_CAP = 2;
+const W = { wake: 0.45, bed: 0.25, dur: 0.30 };
+export function durPart(dur, need) {
+  if (dur == null) return null;
+  const lo = need - 30, hi = need + 90;
+  if (dur < lo) return Math.max(0, (dur - 240) / (lo - 240));
+  if (dur > hi) return 1 - 0.5 * Math.min(1, (dur - hi) / 240);
+  return 1;
+}
+/** Одна ніч: підйом, відбій і тривалість проти плану. null — не записано або після нічної зміни. nosleep — 1. */
 export function nightScore(cfg, days, date) {
   const r = days && days[date];
   const p = planOn(cfg, days, date);
   if (!p || p.recover || !r) return null;
   // «Не спав»: ніч без сну — найнижча оцінка, часів немає
-  if (r.nosleep && !isTime(r.wake)) return { date, score: 1, wakeLate: null, bedLate: null, nosleep: true };
+  if (r.nosleep && !isTime(r.wake)) return { date, score: 1, wakeLate: null, bedLate: null, dur: 0, nosleep: true };
   if (!isTime(r.wake)) return null;
-  const wakeLate = Math.max(0, toMin(r.wake) - toMin(p.wake));
+  const wakeLate = Math.max(0, wakeDelta(r.wake, p.wake));
   const prev = planOn(cfg, days, prevDate(date));
   const bedLate = prev && !prev.night && isTime(r.bed) ? Math.max(0, bedAbs(r.bed) - bedAbs(prev.bed)) : null;
-  const x = bedLate == null ? part(wakeLate) : 0.6 * part(wakeLate) + 0.4 * part(bedLate);
-  return { date, score: 1 + 9 * x, wakeLate, bedLate };
+  const dur = nightMinutes(r.bed, r.wake);
+  const parts = [[W.wake, part(wakeLate)], [W.bed, bedLate == null ? null : part(bedLate)], [W.dur, durPart(dur, needOf(cfg))]].filter((x) => x[1] != null);
+  const sum = parts.reduce((a, x) => a + x[0], 0);
+  let score = 1 + 9 * parts.reduce((a, x) => a + x[0] * x[1], 0) / sum;
+  if (dur != null && dur < SHORT_NIGHT) score = Math.min(score, SHORT_CAP);
+  return { date, score, wakeLate, bedLate, dur, short: dur != null && dur < SHORT_NIGHT };
 }
 /** Оцінка за 7 ночей, що закінчуються датою to: {score|null, nights, total, wakeLate, bedLate} */
 export function scoreOn(cfg, days, to) {
