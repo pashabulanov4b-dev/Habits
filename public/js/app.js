@@ -3,7 +3,7 @@ import { initSync, scheduleSync, syncNow, onSyncStatus, getUserId, adoptUserId }
 import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from './notify.js';
 import { openIntro, maybeShowIntro } from './intro.js';
 import * as M from './motion.js';
-import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX, cleanNaps, napMinutes, napLength, napOverlaps, napEffect, NAPS_PER_DAY } from './sleepcore.js';
+import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX, cleanNaps, napMinutes, napLength, napOverlaps, napEffect, NAPS_PER_DAY, driftOn, DRIFT_PAUSE, DRIFT_LOOK } from './sleepcore.js';
 import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, isNightShift, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
 
 /* ================= Дати ================= */
@@ -2143,6 +2143,102 @@ function openScoreSheet() {
   });
 }
 
+/* ===== Зрив режиму: плашка в розділі «Сон» =====
+   стани: відновлення йде · щойно відновлено · пауза · режим зʼїжджає. Немає зсуву — немає плашки. */
+const mornWord = (n) => plural(n, 'вдалий ранок', 'вдалі ранки', 'вдалих ранків');
+function driftState() {
+  const cfg = S.sleepCfg;
+  if (!sleepActive()) return null;
+  const days = sleepDaysAll();
+  const logged = isTime((S.sleepDays[S.today] || {}).wake) || (S.sleepDays[S.today] || {}).nosleep;
+  // сьогоднішній ранок записано — дивимось уже «на завтра», щоб прогрес оновився одразу
+  const p = sleepPlan(logged ? addDays(S.today, 1) : S.today) || sleepPlan();
+  if (p && p.recovery) return { kind: 'rec', p };
+  if (p && p.recDone && p.recDone >= addDays(S.today, -2)) return { kind: 'done', p };
+  if (cfg.pauseUntil && cfg.pauseUntil >= S.today) return { kind: 'pause', until: cfg.pauseUntil };
+  const dr = driftOn(cfg, days, S.today);
+  if (!dr) return null;
+  let hide = '';
+  try { hide = localStorage.getItem('driftHide') || ''; } catch (e) { /* ок */ }
+  if (hide && hide >= S.today) return null;
+  return { kind: 'drift', dr };
+}
+function driftBannerHTML(ds = driftState()) {
+  if (!ds) return '';
+  if (ds.kind === 'rec') {
+    const r = ds.p.recovery, total = Math.max(r.left, (S.sleepCfg.recovery.total || r.left));
+    const pct = total ? Math.round((1 - r.left / total) * 100) : 0;
+    return `<div class="sl-drift rec"><div class="sd-h"><b>Відновлення</b><span>до плану ${fmtMin(r.left)}</span></div>
+      <div class="sd-l">Ще ~${r.mornings} ${mornWord(r.mornings)}, і підйом повернеться на ${ds.p.levelWake}.</div>
+      <div class="sd-bar"><i style="width:${pct}%"></i></div>
+      <div class="sd-row"><span class="sd-l">Підйом о ${ds.p.wake} — це якір. ${r.left <= (r.left > 120 ? 30 : 15) ? 'Ще один вдалий ранок — і план досягнуто.' : `Встав вчасно — і наступний підйом на ${r.left > 120 ? 30 : 15} хв раніше.`}</span>
+      <button class="sd-link" data-act="sleep-recover-stop">Зупинити</button></div></div>`;
+  }
+  if (ds.kind === 'done') return `<div class="sl-drift done"><div class="sd-h"><b>Режим відновлено</b><span>підйом знову о ${ds.p.levelWake}</span></div></div>`;
+  if (ds.kind === 'pause') return `<div class="sl-drift pause"><span class="sd-l">Перевірка режиму на паузі до ${esc(fmtDayMonth.format(parseKey(ds.until)))}</span><button class="sd-link" data-act="sleep-unpause">Увімкнути</button></div>`;
+  const d = ds.dr;
+  const why = d.reason === 'late'
+    ? `${d.late} з ${d.of} ранків підйом пізніше плану${d.lateMin ? ` на ~${fmtMin(d.lateMin)}` : ''}.`
+    : `Оцінка за тиждень упала на ${dec(d.scoreDrop)}.`;
+  return `<div class="sl-drift"><div class="sd-h"><b>Режим зʼїжджає</b><button class="sl-note-x" data-act="sleep-drift-x" aria-label="Сховати на 3 дні">${I.x}</button></div>
+    <div class="sd-l">${why}${d.offset ? ` Поки план мʼякший на ${fmtMin(d.offset)}.` : ''}</div>
+    <div class="sd-l soft">Відновлення почнеться з ${d.start} і повертатиме підйом раніше після кожного вдалого ранку — ~${d.mornings} ${mornWord(d.mornings)}.</div>
+    <div class="sd-btns"><button class="sl-note-btn press" data-act="sleep-recover" data-w="${d.start}" data-left="${d.left}">Відновити</button>
+      <button class="sd-link" data-act="sleep-pause">Це свідомо</button></div></div>`;
+}
+
+/* ===== Підсумок тижня: графік сну відносно плану + якість ночей ===== */
+function weekChartHTML(last) {
+  const cfg = S.sleepCfg, days = sleepDaysAll();
+  const cols = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = addDays(last, -i);
+    const r = S.sleepDays[d] || {}, p = sleepPlan(d), pp = sleepPlan(addDays(d, -1));
+    const x = d >= cfg.start ? nightScore(cfg, days, d) : null;
+    const dur = sleepMinutes(r.bed, r.wake);
+    const act = dur != null ? sjSpan(r.bed, dur) : null;
+    const pdur = p && pp ? sleepMinutes(pp.bed, p.wake) : null;
+    const plan = pdur != null ? sjSpan(pp.bed, pdur) : null;
+    cols.push({ d, r, p, x, act, plan, dur });
+  }
+  const spans = cols.flatMap((c) => [c.act, c.plan].filter(Boolean));
+  if (!spans.length) return '';
+  let lo = Math.min(...spans.map((s) => s[0])), hi = Math.max(...spans.map((s) => s[1]));
+  lo = Math.floor(lo / 180) * 180; hi = Math.ceil(hi / 180) * 180;
+  const W = 320, H = 210, top = 18, bot = 22, left = 34, cw = (W - left) / 7;
+  const y = (m) => top + (m - lo) / (hi - lo) * (H - top - bot);
+  const tone = (sc) => (sc == null ? 'var(--faint)' : sc >= 7.5 ? 'var(--sage)' : sc >= 4 ? 'var(--bronze)' : '#C0705E');
+  let g = '';
+  for (let m = lo; m <= hi; m += 180) {
+    g += `<line x1="${left}" x2="${W}" y1="${y(m)}" y2="${y(m)}" stroke="rgba(242,235,221,.07)"/><text x="${left - 6}" y="${y(m) + 4}" text-anchor="end">${fromMin(m - 360).slice(0, 2)}</text>`;
+  }
+  cols.forEach((c, i) => {
+    const cx = left + cw * i + cw / 2, bw = Math.min(22, cw - 10);
+    if (c.plan) g += `<rect x="${cx - bw / 2 - 3}" y="${y(c.plan[0])}" width="${bw + 6}" height="${y(c.plan[1]) - y(c.plan[0])}" rx="7" fill="none" stroke="var(--sand)" stroke-opacity=".45" stroke-dasharray="3 3"/>`;
+    if (c.act) g += `<rect class="wbar" style="--i:${i}" x="${cx - bw / 2}" y="${y(c.act[0])}" width="${bw}" height="${Math.max(3, y(c.act[1]) - y(c.act[0]))}" rx="5" fill="${tone(c.x && c.x.score)}"/>`;
+    else if (c.r.nosleep) g += `<text x="${cx}" y="${(top + H - bot) / 2}" text-anchor="middle" class="wn">✕</text>`;
+    if (c.x) g += `<text x="${cx}" y="${top - 6}" text-anchor="middle" class="ws" fill="${tone(c.x.score)}">${dec(c.x.score)}</text>`;
+    g += `<text x="${cx}" y="${H - 6}" text-anchor="middle"${c.d === S.today ? ' class="wt"' : ''}>${WD_SHORT[parseKey(c.d).getDay()]}</text>`;
+  });
+  // підсумок: середні відбій/підйом проти плану, сон, оцінка проти минулого тижня
+  const avg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null);
+  const wakeBy = avg(cols.filter((c) => c.act && c.p && !c.p.recover).map((c) => toMin(c.r.wake) - toMin(c.p.wake)));
+  const bedBy = avg(cols.filter((c) => c.act && c.plan).map((c) => c.act[0] - c.plan[0]));
+  const sleepAvg = avg(cols.filter((c) => c.dur != null).map((c) => c.dur));
+  const { now, before } = sleepScore();
+  const by = (m) => (m == null ? '—' : Math.abs(m) <= 15 ? 'вчасно' : `${m > 0 ? '+' : '−'}${fmtMin(Math.abs(m))}`);
+  const trend = now.score != null && before.score != null ? Math.round((now.score - before.score) * 10) / 10 : null;
+  return `<div class="sl-week">
+    <div class="sl-ch-h"><b>Як рухався сон</b><span>пунктир — план</span></div>
+    <svg class="wchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Сон за 7 ночей відносно плану">${g}</svg>
+    <div class="wsum">
+      <span><small>Відбій</small><b>${by(bedBy)}</b></span>
+      <span><small>Підйом</small><b>${by(wakeBy)}</b></span>
+      <span><small>Сон</small><b>${sleepAvg == null ? '—' : fmtDur(sleepAvg)}</b></span>
+      <span><small>Оцінка</small><b>${now.score == null ? '—' : dec(now.score)}${trend ? `<em class="${trend > 0 ? 'up' : 'down'}">${trend > 0 ? '↑' : '↓'}${dec(Math.abs(trend))}</em>` : ''}</b></span>
+    </div></div>`;
+}
+
 function renderSleep(el) {
   const cfg = S.sleepCfg;
   if (!sleepActive()) {
@@ -2166,6 +2262,8 @@ function renderSleep(el) {
         <button class="sl-note-x" data-act="sleep-noback" data-w="${st.week}" aria-label="Ні, лишити">${I.x}</button></div>`;
     }
   }
+  const banner = driftBannerHTML();
+  if (banner) note = banner;
   const n = tonight();
   el.innerHTML = `
     ${headHTML({ eyebrow: '', title: 'Сон', actions: `${st ? scoreRingHTML() : ''}<button class="icon-btn glass press" data-act="sleep-setup" aria-label="Налаштування режиму сну">${I.gear}</button>` })}
@@ -2255,6 +2353,7 @@ function openWeekSheet() {
   const shifts = Object.values(S.sleepDays).filter((r) => r.shift && r.date >= S.today).length;
   const link = (k, name, v) => `<button class="set-row link" data-w="${k}"><div class="l"><b>${name}</b></div><span class="v">${v}</span>${I.right}</button>`;
   openSheet(`<h2>Твій тиждень</h2>
+    ${weekChartHTML(last)}
     ${sleepTraitsHTML(last)}
     <div class="sn-card sn-prog">
       <div class="sn-row"><b>${left <= 0 ? (top ? 'Ціль тримається' : 'Завтра наступний рівень') : `Ще ${left} ${plural(left, 'вчасний ранок', 'вчасні ранки', 'вчасних ранків')}`}</b><span class="sn-l">${got} із ${LEVEL_DAYS}</span></div>
@@ -2622,6 +2721,25 @@ views.addEventListener('click', async (e) => {
     await setSleepLevel(lv);
     toast(`Тепер рівень ${lv + 1}`);
     rerenderAnimated();
+  } else if (act === 'sleep-recover') {
+    const left = Number(t.dataset.left) || 0;
+    await saveSleepCfg({ recovery: { from: S.today, wake: t.dataset.w, total: left }, pauseUntil: '' });
+    toast(`Відновлення: підйом о ${t.dataset.w}, далі раніше`);
+    rerenderAnimated();
+  } else if (act === 'sleep-recover-stop') {
+    await saveSleepCfg({ recovery: null });
+    toast('Відновлення зупинено');
+    rerenderAnimated();
+  } else if (act === 'sleep-pause') {
+    await saveSleepCfg({ pauseUntil: addDays(S.today, DRIFT_PAUSE - 1) });
+    toast(`Добре, ${DRIFT_PAUSE} днів без перевірки`);
+    rerenderAnimated();
+  } else if (act === 'sleep-unpause') {
+    await saveSleepCfg({ pauseUntil: '' });
+    rerenderAnimated();
+  } else if (act === 'sleep-drift-x') {
+    try { localStorage.setItem('driftHide', addDays(S.today, 2)); } catch (err) { /* ок */ }
+    rerender();
   } else if (act === 'sleep-noback') {
     try { localStorage.setItem('sleepBackAsked', t.dataset.w); } catch (err) { /* ок */ }
     rerender();

@@ -75,9 +75,24 @@ function walker(cfg, days) {
   const stages = stagesOf(cfg);
   const steps = new Map((cfg.steps || []).map((x) => [x.from, x.lvl]));
   let d = cfg.start, n = 0, idx = 0, got = 0, miss = 0, recent = [];
-  const enter = () => { if (steps.has(d)) { idx = Math.min(STAGES - 1, Math.max(0, steps.get(d))); got = 0; miss = 0; } };
+  // Режим відновлення: cfg.recovery = {from, wake}. Підйом — якір: кожен вдалий ранок −15 хв (−30, поки до плану > 2 год)
+  const R = cfg.recovery && cfg.recovery.from && isTime(cfg.recovery.wake) ? cfg.recovery : null;
+  let rec = null, recDone = '';
+  const enter = () => {
+    if (steps.has(d)) { idx = Math.min(STAGES - 1, Math.max(0, steps.get(d))); got = 0; miss = 0; }
+    if (R && d === R.from && !recDone) rec = Math.max(toMin(stages[idx].wake), toMin(R.wake));
+  };
   const feed = (r) => {
     if (r && r.recover) return;
+    if (rec != null) {
+      // ранок дня старту — ще до відновлення, його не рахуємо; рівень на цей час заморожений
+      if (d === R.from) return;
+      const lvl = toMin(stages[idx].wake);
+      const ok = !!(r && isTime(r.wake)) && toMin(r.wake) - Math.max(rec, isTime(r.shift) ? toMin(r.shift) : 0) <= WAKE_GRACE;
+      if (ok) rec = Math.max(lvl, rec - (rec - lvl > 120 ? RECOVER_FAST : RECOVER_STEP));
+      if (rec <= lvl) { rec = null; recDone = d; recent = []; }
+      return;
+    }
     const lvl = toMin(stages[idx].wake);
     const ok = !!(r && isTime(r.wake)) && toMin(r.wake) - Math.max(lvl, isTime(r.shift) ? toMin(r.shift) : 0) <= WAKE_GRACE;
     // медіана з трьох: один вимушений ранній підйом (чи один зрив) план не зрушить
@@ -92,10 +107,67 @@ function walker(cfg, days) {
       while (d < date) { feed(days && days[d]); d = nextDate(d); n++; enter(); }
       const late = recent.filter((x) => n - x.n <= ADAPT_LOOK).map((x) => Math.max(0, x.wake - toMin(stages[idx].wake)));
       const drift = late.length ? Math.round(median(late)) : 0;
-      return { week: Math.floor(n / 7), idx, got, drift, offset: drift > WAKE_GRACE ? Math.min(ADAPT_MAX, round5(drift / 2)) : 0, stage: stages[idx] };
+      const base = { week: Math.floor(n / 7), idx, got, drift, stage: stages[idx], recDone };
+      // під час відновлення план = поточна точка відновлення (може бути далі за ADAPT_MAX)
+      if (rec != null) {
+        const left = rec - toMin(stages[idx].wake);
+        return { ...base, offset: left, recovery: { left, mornings: recoverMornings(left), from: R.from } };
+      }
+      return { ...base, offset: drift > WAKE_GRACE ? Math.min(ADAPT_MAX, round5(drift / 2)) : 0 };
     }
   };
 }
+export const RECOVER_STEP = 15, RECOVER_FAST = 30;
+/** Скільки вдалих ранків до плану, якщо лишилось left хв */
+export function recoverMornings(left) {
+  let n = 0;
+  for (let m = left; m > 0; n++) m -= m > 120 ? RECOVER_FAST : RECOVER_STEP;
+  return n;
+}
+
+// ---------- зрив режиму ----------
+export const DRIFT_LATE = 45;   // ранок «зірвався», якщо підйом пізніше рівня на стільки хв
+export const DRIFT_NEED = 3;    // …стільки таких ранків…
+export const DRIFT_LOOK = 5;    // …з останніх стількох записаних
+export const DRIFT_SCORE = 2;   // або тижнева оцінка впала на стільки балів
+export const DRIFT_PAUSE = 5;   // «Це свідомо» — пауза на стільки днів
+/**
+ * Чи збивається режим на дату (дивимось на ранки до неї включно).
+ * {on, late, of, lateMin (медіана запізнення), start (з чого почати відновлення), scoreDrop, reason} | null
+ */
+export function driftOn(cfg, days, date) {
+  if (!cfg || !cfg.active || !cfg.start || date < cfg.start) return null;
+  if (cfg.pauseUntil && date <= cfg.pauseUntil) return null;
+  const w = walker(cfg, days), now = w.at(date);
+  if (!now || now.recovery) return null;
+  const marks = [];
+  for (let d = date, i = 0; i < 14 && marks.length < DRIFT_LOOK && d >= cfg.start; d = prevDate(d), i++) {
+    const r = days && days[d];
+    if (!r || r.recover || r.night) continue;
+    if (r.nosleep && !isTime(r.wake)) { marks.push({ d, late: true, wake: null, by: null }); continue; }
+    if (!isTime(r.wake)) continue;
+    if (isTime(r.shift) && toMin(r.wake) <= toMin(r.shift) + WAKE_GRACE) { marks.push({ d, late: false }); continue; }
+    const lvl = toMin(stagesOf(cfg)[stageOn(cfg, d, days).idx].wake);
+    const by = toMin(r.wake) - lvl;
+    marks.push({ d, late: by >= DRIFT_LATE, wake: toMin(r.wake), by });
+  }
+  const late = marks.filter((m) => m.late);
+  const a = scoreOn(cfg, days, date), b = scoreOn(cfg, days, addDaysK(date, -7));
+  const scoreDrop = a.score != null && b.score != null ? Math.round((b.score - a.score) * 10) / 10 : 0;
+  const byLate = late.length >= DRIFT_NEED, byScore = scoreDrop >= DRIFT_SCORE;
+  if (!byLate && !byScore) return null;
+  const bys = late.filter((m) => m.by != null).map((m) => m.by);
+  const lateMin = bys.length ? Math.round(median(bys)) : 0;
+  const wakes = late.filter((m) => m.wake != null).map((m) => m.wake);
+  // старт відновлення — як ти реально встаєш зараз (медіана), але не раніше рівня
+  const lvlNow = toMin(now.stage.wake);
+  const startMin = wakes.length ? Math.max(lvlNow, round5(median(wakes))) : lvlNow + now.offset;
+  return { on: true, late: late.length, of: marks.length, lateMin, scoreDrop, reason: byLate ? 'late' : 'score',
+    offset: now.offset, start: fromMin(startMin), left: startMin - lvlNow, mornings: recoverMornings(startMin - lvlNow) };
+}
+const fmtDur = (m) => `${Math.floor(m / 60)} год${m % 60 ? ' ' + (m % 60) + ' хв' : ''}`;
+const addDaysK = (k, n) => { let d = k; for (let i = 0; i < Math.abs(n); i++) d = n < 0 ? prevDate(d) : nextDate(d); return d; };
+
 /** Рівень на ранок дати; null — програма ще не почалась / вимкнена */
 export function stageOn(cfg, date, days) {
   const w = walker(cfg, days), s = w && w.at(date);
@@ -184,11 +256,21 @@ export function dueSleep(cfg, days, local, sent = {}, now = Date.now()) {
     ...sleepNotifs(prev, cfg).filter((n) => EVENING.has(n.key) && toMin(n.at) < 720)
   ];
   const on = cfg.notif || {};
+  // зрив режиму — один пуш у час «приглуш світло», не частіше ніж раз на 3 дні
+  const dr = today && !today.night && on.drift !== false ? driftOn(cfg, days, local.date) : null;
+  if (dr && !(sent.drift && now - sent.drift < 3 * 864e5)) {
+    const why = dr.reason === 'late' ? `${dr.late} з ${dr.of} ранків підйом пізніше плану${dr.lateMin ? ' на ~' + fmtDur(dr.lateMin) : ''}.` : 'Оцінка за тиждень помітно впала.';
+    list.push({ key: 'drift', at: fromMin(toMin(today.bed) - 120), title: 'Режим зʼїжджає', body: why + ' Відкрий «Сон» — можна ввімкнути відновлення.', long: true });
+  }
+  // відновлення завершилось — привітати на ранок
+  if (today && today.recDone && today.recDone >= prevDate(local.date) && !(sent.recdone && now - sent.recdone < 3 * 864e5)) {
+    list.push({ key: 'recdone', at: fromMin(toMin(today.wake) + 5), title: 'Режим відновлено', body: `Підйом знову за планом — ${today.levelWake}. Тримай!`, long: true });
+  }
   const out = list.filter((n) => {
     if (on[n.key] === false) return false;
     const diff = (local.minutes - toMin(n.at) + 1440) % 1440;
     if (!(diff <= 25 || diff >= 1440 - 7)) return false;
-    return !(sent[n.key] && now - sent[n.key] < 3 * 3600e3);
+    return n.long || !(sent[n.key] && now - sent[n.key] < 3 * 3600e3);
   });
   // «світло» не шлемо разом із «підйомом» — воно прийде наступним запуском
   return out.some((n) => n.key === 'wake') ? out.filter((n) => n.key !== 'light') : out;

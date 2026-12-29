@@ -408,3 +408,33 @@ test('денний сон: сервер зберігає, оцінка не зм
   assert.equal(napEffect(days, '2026-11-15'), null);
   assert.equal(napEffect({}, k), null);
 });
+
+import { driftOn, recoverMornings, dueSleep as dueSleep2 } from '../public/js/sleepcore.js';
+test('Сон: зрив режиму і відновлення', () => {
+  const cfg = { active: true, start: '2026-12-17', curBed: '03:00', curWake: '11:00', tgtBed: '00:00', tgtWake: '06:30' };
+  const days = {};
+  const put = (d, bed, wake) => { days[d] = { date: d, bed, wake }; };
+  for (let i = 17; i <= 22; i++) put(`2026-12-${i}`, '02:30', '10:00'); // тримається
+  assert.equal(driftOn(cfg, days, '2026-12-22'), null);
+  ['24', '25', '26', '27', '28'].forEach((d) => put('2026-12-' + d, '05:00', '14:00'));
+  const dr = driftOn(cfg, days, '2026-12-28');
+  assert.ok(dr && dr.on && dr.late >= 3 && dr.start === '14:00');
+  // пауза «Це свідомо»
+  assert.equal(driftOn({ ...cfg, pauseUntil: '2026-12-30' }, days, '2026-12-28'), null);
+  // відновлення: старт з реального підйому, −30 хв за вдалий ранок, зрив не відкидає назад
+  const c2 = { ...cfg, recovery: { from: '2026-12-28', wake: '14:00' } };
+  assert.equal(planOn(c2, days, '2026-12-29').wake, '14:00');
+  put('2026-12-29', '06:30', '14:00');
+  assert.equal(planOn(c2, days, '2026-12-30').wake, '13:30');
+  put('2026-12-30', '06:00', '15:30'); // зрив
+  assert.equal(planOn(c2, days, '2026-12-31').wake, '13:30');
+  assert.equal(driftOn(c2, days, '2026-12-31'), null); // під час відновлення плашки «зʼїжджає» немає
+  assert.equal(recoverMornings(150), 9); // 150 → 120 (−30), далі по 15
+  // пуш про зрив у час «приглуш світло», раз на 3 дні
+  const p = planOn(cfg, days, '2026-12-28');
+  const at = (p.bed.slice(0, 2) * 60 + Number(p.bed.slice(3)) - 120 + 1440) % 1440;
+  const n = dueSleep2({ ...cfg, notif: {} }, days, { date: '2026-12-28', minutes: at + 3 }, {}, Date.now());
+  assert.ok(n.some((x) => x.key === 'drift'));
+  const n2 = dueSleep2({ ...cfg, notif: {} }, days, { date: '2026-12-28', minutes: at + 3 }, { drift: Date.now() - 864e5 }, Date.now());
+  assert.ok(!n2.some((x) => x.key === 'drift'));
+});
