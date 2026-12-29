@@ -1888,3 +1888,5 @@ button, input, textarea, select { font-family: var(--sans); }
 .wsum em { font-style: normal; font-size: 11px; margin-left: 3px; }
 .wsum em.up { color: var(--sage); } .wsum em.down { color: #C0705E; }
 @media (prefers-reduced-motion: reduce) { .wchart .wbar, .sd-bar i { animation: none; } }
+.wchart .whit { cursor: pointer; }
+.wchart .whit:active { fill: rgba(242,235,221,.05); }

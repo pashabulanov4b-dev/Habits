@@ -2121,22 +2121,17 @@ function sleepTraitsHTML(last) {
   return `<div class="sl-traits"><b class="st-title">${esc(t.title)}</b><ul>${t.lines.map((l) => `<li>${l}</li>`).join('')}</ul></div>`;
 }
 function openScoreSheet() {
-  const { last, now } = sleepScore();
-  const days = sleepDaysAll();
-  const rows = [];
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(last, -i);
-    if (d < S.sleepCfg.start) break;
-    const x = nightScore(S.sleepCfg, days, d);
-    const r = S.sleepDays[d] || {}, p = sleepPlan(d);
-    rows.push(`<button class="sl-row" data-day="${d}"><span class="d">${esc(d === S.today ? 'Сьогодні' : cap(fmtWdShortDate.format(parseKey(d))))}</span>
-      <span class="t">${r.wake ? `${r.wake}, план ${p ? p.wake : '—'}` : r.nosleep ? 'не спав' : 'не записано'}</span><span class="dur sc">${x ? dec(x.score) : p && p.recover ? 'вільно' : '—'}</span></button>`);
-  }
-  openSheet(`<h2>Оцінка режиму</h2>
-    <div class="amount-sub">${now.score == null ? `Запиши ще ${SCORE_MIN - now.nights.length} ${plural(SCORE_MIN - now.nights.length, 'ніч', 'ночі', 'ночей')}, і зʼявиться оцінка.` : `<b>${dec(now.score)}</b> з 10. ${scoreWord(now.score)}`}</div>
-    <div class="sl-list">${rows.join('')}</div>
+  const { last, now, before } = sleepScore();
+  const trend = now.score != null && before.score != null ? Math.round((now.score - before.score) * 10) / 10 : null;
+  const head = now.score == null
+    ? `Запиши ще ${SCORE_MIN - now.nights.length} ${plural(SCORE_MIN - now.nights.length, 'ніч', 'ночі', 'ночей')}, і зʼявиться оцінка.`
+    : `<b>${dec(now.score)}</b> з 10 · ${scoreWord(now.score)}${trend ? ` · ${trend > 0 ? 'краще' : 'гірше'} на ${dec(Math.abs(trend))}, ніж тиждень тому` : ''}`;
+  openSheet(`<h2>Останні 7 ночей</h2>
+    <div class="amount-sub">${head}</div>
+    ${weekChartHTML(last) || '<div class="calfree">Ще немає записаних ночей</div>'}
     <details class="sl-how"><summary>Як рахується оцінка</summary>
       <p>Від 1 до 10: наскільки ти тримався плану. Підйом важить 60%, відбій 40%. До 15 хв запізнення — без втрат, від 3 годин — нуль за цю частину. Ніч без сну — 1.</p>
+      <p>Колір стовпчика — оцінка ночі: зелений — за планом, бронзовий — з запізненням, червоний — режим зірвався.</p>
       <p>План трохи підлаштовується під останні ранки, але не більше ніж на ${fmtMin(ADAPT_MAX)}. Новий рівень відкривають ${LEVEL_DAYS} ранків у межах самого рівня. Один зрив прогрес не скидає, два поспіль — скидають.</p>
     </details>`, (sheet) => {
     sheet.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => openSleepDaySheet(b.dataset.day)));
@@ -2219,23 +2214,25 @@ function weekChartHTML(last) {
     else if (c.r.nosleep) g += `<text x="${cx}" y="${(top + H - bot) / 2}" text-anchor="middle" class="wn">✕</text>`;
     if (c.x) g += `<text x="${cx}" y="${top - 6}" text-anchor="middle" class="ws" fill="${tone(c.x.score)}">${dec(c.x.score)}</text>`;
     g += `<text x="${cx}" y="${H - 6}" text-anchor="middle"${c.d === S.today ? ' class="wt"' : ''}>${WD_SHORT[parseKey(c.d).getDay()]}</text>`;
+    g += `<rect class="whit" data-day="${c.d}" x="${left + cw * i}" y="0" width="${cw}" height="${H}" fill="transparent"><title>${esc(cap(fmtWdShortDate.format(parseKey(c.d))))}</title></rect>`;
   });
   // підсумок: середні відбій/підйом проти плану, сон, оцінка проти минулого тижня
   const avg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null);
   const wakeBy = avg(cols.filter((c) => c.act && c.p && !c.p.recover).map((c) => toMin(c.r.wake) - toMin(c.p.wake)));
   const bedBy = avg(cols.filter((c) => c.act && c.plan).map((c) => c.act[0] - c.plan[0]));
   const sleepAvg = avg(cols.filter((c) => c.dur != null).map((c) => c.dur));
-  const { now, before } = sleepScore();
+  const loggedCols = cols.filter((c) => c.p && !c.p.recover && (c.act || c.r.nosleep));
+  const logged = loggedCols.length;
+  const onTime = loggedCols.filter((c) => c.act && toMin(c.r.wake) - toMin(c.p.wake) <= WAKE_GRACE).length;
   const by = (m) => (m == null ? '—' : Math.abs(m) <= 15 ? 'вчасно' : `${m > 0 ? '+' : '−'}${fmtMin(Math.abs(m))}`);
-  const trend = now.score != null && before.score != null ? Math.round((now.score - before.score) * 10) / 10 : null;
   return `<div class="sl-week">
-    <div class="sl-ch-h"><b>Як рухався сон</b><span>пунктир — план</span></div>
+    <div class="sl-ch-h"><b>Як рухався сон</b><span>пунктир — план · тапни ніч</span></div>
     <svg class="wchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Сон за 7 ночей відносно плану">${g}</svg>
     <div class="wsum">
       <span><small>Відбій</small><b>${by(bedBy)}</b></span>
       <span><small>Підйом</small><b>${by(wakeBy)}</b></span>
       <span><small>Сон</small><b>${sleepAvg == null ? '—' : fmtDur(sleepAvg)}</b></span>
-      <span><small>Оцінка</small><b>${now.score == null ? '—' : dec(now.score)}${trend ? `<em class="${trend > 0 ? 'up' : 'down'}">${trend > 0 ? '↑' : '↓'}${dec(Math.abs(trend))}</em>` : ''}</b></span>
+      <span><small>Вчасно</small><b>${onTime} з ${logged} ${plural(logged, 'ранку', 'ранків', 'ранків')}</b></span>
     </div></div>`;
 }
 
@@ -2353,7 +2350,6 @@ function openWeekSheet() {
   const shifts = Object.values(S.sleepDays).filter((r) => r.shift && r.date >= S.today).length;
   const link = (k, name, v) => `<button class="set-row link" data-w="${k}"><div class="l"><b>${name}</b></div><span class="v">${v}</span>${I.right}</button>`;
   openSheet(`<h2>Твій тиждень</h2>
-    ${weekChartHTML(last)}
     ${sleepTraitsHTML(last)}
     <div class="sn-card sn-prog">
       <div class="sn-row"><b>${left <= 0 ? (top ? 'Ціль тримається' : 'Завтра наступний рівень') : `Ще ${left} ${plural(left, 'вчасний ранок', 'вчасні ранки', 'вчасних ранків')}`}</b><span class="sn-l">${got} із ${LEVEL_DAYS}</span></div>
