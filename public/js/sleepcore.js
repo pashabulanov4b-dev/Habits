@@ -93,11 +93,15 @@ function walker(cfg, days) {
   const feed = (r) => {
     if (r && r.recover) return;
     if (rec != null) {
-      // ранок дня старту — ще до відновлення, його не рахуємо; рівень на цей час заморожений
-      if (d === R.from) return;
       const lvl = toMin(stages[idx].wake);
-      const ok = !!(r && isTime(r.wake)) && wakeDeltaM(toMin(r.wake), Math.max(rec, isTime(r.shift) ? toMin(r.shift) : 0)) <= WAKE_GRACE;
-      if (ok) rec = Math.max(lvl, rec - (rec - lvl > 120 ? RECOVER_FAST : RECOVER_STEP));
+      // У відновленні ранній підйом — це мета, тож «раніше на 7 год» теж успіх (не збій, як у wakeDeltaM).
+      // Відсікаємо лише явно хибні записи: підйом до 04:00.
+      const w = r && isTime(r.wake) ? toMin(r.wake) : null;
+      const ok = w != null && w >= RECOVER_EARLIEST && w - rec <= WAKE_GRACE;
+      // ранок дня старту рахуємо, лише якщо він помітно раніше якоря (якір і так узято з реальних підйомів)
+      if (d === R.from && !(ok && w < rec - WAKE_GRACE)) return;
+      // вдалий ранок: якір −30/−15 хв, а якщо реально встав ще раніше — якір одразу переїжджає на цей час
+      if (ok) rec = Math.max(lvl, Math.min(rec - (rec - lvl > 120 ? RECOVER_FAST : RECOVER_STEP), round5(w)));
       if (rec <= lvl) { rec = null; recDone = d; recent = []; }
       return;
     }
@@ -125,7 +129,7 @@ function walker(cfg, days) {
     }
   };
 }
-export const RECOVER_STEP = 15, RECOVER_FAST = 30;
+export const RECOVER_STEP = 15, RECOVER_FAST = 30, RECOVER_EARLIEST = 240;
 /** Скільки вдалих ранків до плану, якщо лишилось left хв */
 export function recoverMornings(left) {
   let n = 0;
@@ -195,6 +199,9 @@ export function planOn(cfg, days, date) {
 }
 function planFrom(cfg, days, date, { stage, ...st }) {
   const s = { wake: fromMin(toMin(stage.wake) + st.offset), bed: fromMin(toMin(stage.bed) + st.offset) };
+  // у відновленні відбій — від якоря підйому мінус скільки сну треба (а не відбій рівня + весь зсув:
+  // інакше при якорі 14:00 відбій їхав на 08:20 і ночі лишалось 5 год 40 хв)
+  if (st.recovery) s.bed = fromMin(Math.floor((toMin(s.wake) - needOf(cfg)) / 5) * 5);
   const day = (days && days[date]) || {};
   const shift = isTime(day.shift) ? day.shift : '';
   const night = !!day.night, recover = !!day.recover;
