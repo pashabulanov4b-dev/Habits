@@ -90,20 +90,25 @@ export function renderMed(el, ctx) {
   el.innerHTML = `
     ${headHTML({ eyebrow: doneToday ? 'Сьогодні вже було ✓' : 'Кілька хвилин тиші', title: 'Медитація' })}
     <div class="med-hero">
-      <button class="med-orb press" data-m="start" aria-label="Почати медитацію на ${len} хвилин">
-        <span class="med-ring"></span><span class="med-core"><b>${len}</b><small>хв</small></span>
+      <button class="med-orb" data-m="start" aria-label="Почати медитацію на ${len} хвилин">
+        <span class="med-halo"></span><span class="med-halo h2"></span>
+        <span class="med-disc"><b>${len}<small>хв</small></b><em>Почати</em></span>
       </button>
-      <p class="med-hint">Торкнись кола, щоб почати</p>
       <div class="med-len" role="radiogroup" aria-label="Тривалість">
+        <span class="med-len-ind" style="--k:${MED_LENGTHS.indexOf(len)}"></span>
         ${MED_LENGTHS.map((n) => `<button class="${n === len ? 'on' : ''}" role="radio" aria-checked="${n === len}" data-m="len" data-v="${n}">${n} хв</button>`).join('')}
       </div>
     </div>
-    <div class="med-stats">
-      <div class="med-stat"><b>${streak}</b><span>${dayWord(streak)} поспіль</span></div>
-      <div class="med-stat"><b>${Math.round(total)}</b><span>хв загалом</span></div>
+    <div class="med-card">
+      <div class="med-row">
+        <div class="med-stat"><b>${streak}</b><span>${dayWord(streak)} поспіль</span></div>
+        <div class="med-sep"></div>
+        <div class="med-stat"><b>${Math.round(total)}</b><span>хв загалом</span></div>
+      </div>
+      <div class="med-days" aria-label="Останні 14 днів">${dots.join('')}</div>
+      <div class="med-days-l"><span>2 тижні тому</span><span>сьогодні</span></div>
     </div>
-    <div class="med-days" aria-label="Останні 14 днів">${dots.join('')}</div>
-    <p class="med-how">Квадратне дихання: вдих 4 с · затримка 4 с · видих 4 с · пауза 4 с. Просто стеж за колом.</p>`;
+    <p class="med-how"><span>4</span>вдих<span>4</span>затримка<span>4</span>видих<span>4</span>пауза</p>`;
 
   el.querySelectorAll('[data-m="len"]').forEach((b) => b.addEventListener('click', () => {
     try { localStorage.setItem('medLen', b.dataset.v); } catch (e) { /* ок */ }
@@ -130,12 +135,17 @@ function startSession(len, ctx) {
   const ov = document.createElement('div');
   ov.className = 'med-session' + (calm ? ' calm' : '');
   ov.innerHTML = `
-    <div class="med-big"><span class="med-breath"></span><span class="med-phase">Вдих</span></div>
-    <div class="med-left" aria-live="off">${len}:00</div>
-    <button class="med-stop press" aria-label="Завершити">Завершити</button>`;
+    <div class="med-top"><span class="med-left" aria-live="off">${len}:00</span></div>
+    <div class="med-big">
+      <svg class="med-prog" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="48"/><circle class="arc" cx="50" cy="50" r="48" pathLength="1"/></svg>
+      <span class="med-breath"></span>
+      <span class="med-mid"><span class="med-phase">Вдих</span><span class="med-sec">4</span></span>
+    </div>
+    <button class="med-stop" aria-label="Завершити">Завершити</button>`;
   document.getElementById('app').appendChild(ov);
   requestAnimationFrame(() => ov.classList.add('in'));
   const circle = ov.querySelector('.med-breath'), phase = ov.querySelector('.med-phase'), left = ov.querySelector('.med-left');
+  const sec = ov.querySelector('.med-sec'), arc = ov.querySelector('.arc');
   let raf = 0, finished = false, lastPhase = -1;
 
   const tick = () => {
@@ -146,6 +156,8 @@ function startSession(len, ctx) {
     const s = b.i === 0 ? 0.55 + 0.45 * ease(b.part) : b.i === 1 ? 1 : b.i === 2 ? 1 - 0.45 * ease(b.part) : 0.55;
     if (!calm) circle.style.transform = `scale(${s.toFixed(4)})`;
     if (b.i !== lastPhase) { phase.textContent = b.name; lastPhase = b.i; ov.dataset.phase = b.i; }
+    sec.textContent = Math.max(1, Math.ceil(BREATH[b.i][1] * (1 - b.part)));
+    arc.style.strokeDashoffset = (1 - t / total).toFixed(4);
     const rest = Math.ceil(total - t);
     left.textContent = `${Math.floor(rest / 60)}:${pad(rest % 60)}`;
     raf = requestAnimationFrame(tick);
@@ -171,7 +183,9 @@ function startSession(len, ctx) {
       gong(0.55);
       ov.classList.add('done');
       phase.textContent = 'Готово';
-      left.textContent = 'Гарна робота 🌿';
+      sec.textContent = `${len} хв тиші`;
+      arc.style.strokeDashoffset = 0;
+      left.textContent = 'Гарна робота';
       ov.querySelector('.med-stop').textContent = 'Закрити';
       ov.querySelector('.med-stop').onclick = close;
     } else close();

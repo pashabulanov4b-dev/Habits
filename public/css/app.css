@@ -1966,41 +1966,61 @@ body.wr-open { overflow: hidden; }
 
 /* =====================================================================
    МЕДИТАЦІЯ — вкладка і сесія на весь екран (Ліс і пісок)
+   Одна сітка: радіус 24, відступи 8/16/24, один акцент (пісок) + шавлія для «зроблено»
    ===================================================================== */
-.med-hero { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 0 4px; }
-.med-orb { position: relative; width: min(62vw, 240px); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
-  background: radial-gradient(circle at 50% 40%, var(--moss), var(--deep) 70%); border: 1px solid var(--line); }
-.med-ring { position: absolute; inset: -10px; border-radius: 50%; border: 1.5px solid var(--lime-line); animation: medBreathe 8s ease-in-out infinite; }
-.med-core { display: flex; flex-direction: column; align-items: center; line-height: 1; }
-.med-core b { font-size: 64px; font-weight: 800; letter-spacing: -.04em; color: var(--sand); font-variant-numeric: tabular-nums; }
-.med-core small { font-size: 15px; font-weight: 700; color: var(--muted); margin-top: 4px; }
-@keyframes medBreathe { 0%, 100% { transform: scale(.94); opacity: .45; } 50% { transform: scale(1.04); opacity: 1; } }
-.med-hint { margin: 0; color: var(--muted); font-size: 14px; font-weight: 600; }
-.med-len { display: flex; gap: 6px; padding: 5px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line-2); }
-.med-len button { min-width: 72px; height: 38px; border-radius: 17px; font-size: 14px; font-weight: 800; color: var(--muted); transition: background .25s, color .25s; }
-.med-len button.on { background: var(--text); color: var(--bg); }
-.med-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.med-stat { background: var(--surface); border: 1px solid var(--line-2); border-radius: 22px; padding: 16px 18px; display: flex; flex-direction: column; gap: 2px; }
-.med-stat b { font-size: 30px; font-weight: 800; letter-spacing: -.03em; color: var(--sand); font-variant-numeric: tabular-nums; }
-.med-stat span { font-size: 13px; font-weight: 600; color: var(--muted); }
-.med-days { display: grid; grid-template-columns: repeat(14, 1fr); gap: 5px; padding: 14px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 22px; }
-.med-days i { aspect-ratio: 1; border-radius: 50%; border: 1.5px solid var(--line); }
-.med-days i.on { background: var(--sage); border-color: var(--sage); }
-.med-days i.now { border-color: var(--sand); }
-.med-how { margin: 0; color: var(--faint); font-size: 13px; line-height: 1.45; text-align: center; padding: 0 12px; }
+.med-hero { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 12px 0 8px; }
+.med-orb { position: relative; width: min(64vw, 248px); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
+  transition: transform .5s var(--spring); }
+.med-orb:active { transform: scale(.96); }
+.med-halo { position: absolute; inset: -14px; border-radius: 50%; border: 1px solid rgba(217,199,163,.22); animation: medBreathe 8s ease-in-out infinite; }
+.med-halo.h2 { inset: -30px; border-color: rgba(217,199,163,.1); animation-delay: -4s; }
+.med-disc { position: relative; width: 100%; height: 100%; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: radial-gradient(120% 120% at 50% 0%, #2B3A2D 0%, #1A231C 55%, #141B16 100%);
+  box-shadow: inset 0 1px 0 rgba(242,235,221,.08), inset 0 0 0 1px rgba(242,235,221,.06), 0 24px 60px rgba(0,0,0,.45); }
+.med-disc b { display: flex; align-items: baseline; gap: 4px; font-size: 68px; font-weight: 700; letter-spacing: -.05em; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
+.med-disc b small { font-size: 17px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.med-disc em { font-style: normal; font-size: 13px; font-weight: 700; letter-spacing: .02em; color: var(--bg); background: var(--sand); padding: 7px 16px; border-radius: 99px; }
+@keyframes medBreathe { 0%, 100% { transform: scale(.97); opacity: .35; } 50% { transform: scale(1.03); opacity: 1; } }
 
-.med-session { position: fixed; inset: 0; z-index: 60; background: radial-gradient(circle at 50% 42%, #142017, var(--bg) 72%);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px;
-  padding: calc(var(--safe-top) + 20px) var(--side) calc(var(--safe-bottom) + 28px); opacity: 0; transition: opacity .4s var(--ease); }
+.med-len { position: relative; display: grid; grid-template-columns: repeat(3, 76px); padding: 4px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line-2); }
+.med-len button { position: relative; z-index: 1; height: 36px; border-radius: 99px; font-size: 14px; font-weight: 700; color: var(--muted); transition: color .3s; }
+.med-len button.on { color: var(--bg); }
+.med-len-ind { position: absolute; top: 4px; left: 4px; width: 76px; height: 36px; border-radius: 99px; background: var(--text); transform: translateX(calc(var(--k) * 76px)); transition: transform .45s var(--spring); }
+
+.med-card { background: var(--surface); border: 1px solid var(--line-2); border-radius: 24px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.med-row { display: grid; grid-template-columns: 1fr 1px 1fr; align-items: center; }
+.med-sep { height: 36px; background: var(--line); }
+.med-stat { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.med-stat b { font-size: 28px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
+.med-stat span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.med-days { display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; }
+.med-days i { height: 22px; border-radius: 6px; background: var(--surface-3); }
+.med-days i.on { background: var(--sage); }
+.med-days i.now { box-shadow: inset 0 0 0 1.5px var(--sand); }
+.med-days-l { display: flex; justify-content: space-between; margin-top: -8px; font-size: 11px; font-weight: 600; color: var(--faint); }
+.med-how { margin: 0; display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; font-weight: 600; color: var(--faint); }
+.med-how span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line-2); color: var(--sand); font-size: 11px; font-weight: 800; margin-left: 4px; }
+
+.med-session { position: fixed; inset: 0; z-index: 60; background: radial-gradient(90% 60% at 50% 45%, #15201A 0%, var(--bg) 100%);
+  display: grid; grid-template-rows: auto 1fr auto; justify-items: center; align-items: center;
+  padding: calc(var(--safe-top) + 24px) var(--side) calc(var(--safe-bottom) + 32px); opacity: 0; transition: opacity .5s var(--ease); }
 .med-session.in { opacity: 1; }
-.med-big { position: relative; width: min(78vw, 340px); aspect-ratio: 1; display: grid; place-items: center; }
-.med-breath { position: absolute; inset: 0; border-radius: 50%; transform: scale(.55);
-  background: radial-gradient(circle at 50% 38%, rgba(140,169,140,.55), rgba(62,90,63,.35) 60%, rgba(31,42,31,.1));
-  box-shadow: 0 0 80px rgba(140,169,140,.18), inset 0 0 0 1.5px rgba(217,199,163,.35); will-change: transform; }
+.med-top { height: 32px; display: flex; align-items: center; }
+.med-left { font-size: 15px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: .02em;
+  padding: 6px 14px; border-radius: 99px; background: rgba(242,235,221,.05); border: 1px solid var(--line-2); }
+.med-big { position: relative; width: min(80vw, 340px); aspect-ratio: 1; display: grid; place-items: center; }
+.med-prog { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 1; }
+.med-prog circle { stroke: rgba(242,235,221,.08); }
+.med-prog .arc { stroke: var(--sand); stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; stroke-width: 1.4; }
+.med-breath { position: absolute; inset: 10%; border-radius: 50%; transform: scale(.55);
+  background: radial-gradient(circle at 50% 35%, rgba(140,169,140,.42), rgba(62,90,63,.28) 55%, rgba(31,42,31,.06) 100%);
+  box-shadow: 0 0 90px rgba(140,169,140,.16), inset 0 0 0 1px rgba(217,199,163,.22); will-change: transform; }
 .med-session.calm .med-breath { transform: scale(.85); }
-.med-phase { position: relative; font-size: 26px; font-weight: 800; letter-spacing: -.01em; color: var(--text); transition: opacity .3s; }
-.med-left { font-size: 18px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 24px; }
-.med-stop { min-width: 180px; height: 52px; border-radius: 26px; background: var(--surface); border: 1px solid var(--line); color: var(--text); font-weight: 800; font-size: 15px; }
-.med-session.done .med-breath { transform: scale(.8); transition: transform 1.2s var(--ease); }
-.med-session.done .med-stop { background: var(--sand); color: var(--bg); border-color: var(--sand); }
-@media (prefers-reduced-motion: reduce) { .med-ring { animation: none; opacity: .7; } }
+.med-mid { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.med-phase { font-size: 28px; font-weight: 700; letter-spacing: -.02em; color: var(--text); }
+.med-sec { font-size: 14px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.med-stop { height: 44px; padding: 0 22px; border-radius: 99px; color: var(--muted); font-weight: 700; font-size: 15px; transition: color .25s, background .25s; }
+.med-stop:active { background: rgba(242,235,221,.06); }
+.med-session.done .med-breath { transform: scale(.82); transition: transform 1.4s var(--ease); }
+.med-session.done .med-stop { background: var(--sand); color: var(--bg); padding: 0 32px; height: 52px; }
+@media (prefers-reduced-motion: reduce) { .med-halo { animation: none; } .med-len-ind { transition: none; } }
