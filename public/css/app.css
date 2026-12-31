@@ -1968,38 +1968,30 @@ body.wr-open { overflow: hidden; }
    МЕДИТАЦІЯ — вкладка і сесія на весь екран (Ліс і пісок)
    Одна сітка: радіус 24, відступи 8/16/24, один акцент (пісок) + шавлія для «зроблено»
    ===================================================================== */
-.med-hero { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 12px 0 8px; }
-.med-orb { position: relative; width: min(64vw, 248px); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
-  transition: transform .5s var(--spring); }
-.med-orb:active { transform: scale(.96); }
-.med-halo { position: absolute; inset: -14px; border-radius: 50%; border: 1px solid rgba(217,199,163,.22); animation: medBreathe 8s ease-in-out infinite; }
-.med-halo.h2 { inset: -30px; border-color: rgba(217,199,163,.1); animation-delay: -4s; }
-.med-disc { position: relative; width: 100%; height: 100%; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-  background: radial-gradient(120% 120% at 50% 0%, #2B3A2D 0%, #1A231C 55%, #141B16 100%);
-  box-shadow: inset 0 1px 0 rgba(242,235,221,.08), inset 0 0 0 1px rgba(242,235,221,.06), 0 24px 60px rgba(0,0,0,.45); }
-.med-disc b { display: flex; align-items: baseline; gap: 4px; font-size: 68px; font-weight: 700; letter-spacing: -.05em; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
-.med-disc b small { font-size: 17px; font-weight: 600; letter-spacing: 0; color: var(--muted); }
-.med-disc em { font-style: normal; font-size: 13px; font-weight: 700; letter-spacing: .02em; color: var(--bg); background: var(--sand); padding: 7px 16px; border-radius: 99px; }
-@keyframes medBreathe { 0%, 100% { transform: scale(.97); opacity: .35; } 50% { transform: scale(1.03); opacity: 1; } }
-
-.med-len { position: relative; display: grid; grid-template-columns: repeat(3, 76px); padding: 4px; border-radius: 99px; background: var(--surface); border: 1px solid var(--line-2); }
-.med-len button { position: relative; z-index: 1; height: 36px; border-radius: 99px; font-size: 14px; font-weight: 700; color: var(--muted); transition: color .3s; }
-.med-len button.on { color: var(--bg); }
-.med-len-ind { position: absolute; top: 4px; left: 4px; width: 76px; height: 36px; border-radius: 99px; background: var(--text); transform: translateX(calc(var(--k) * 76px)); transition: transform .45s var(--spring); }
-
-.med-card { background: var(--surface); border: 1px solid var(--line-2); border-radius: 24px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
-.med-row { display: grid; grid-template-columns: 1fr 1px 1fr; align-items: center; }
-.med-sep { height: 36px; background: var(--line); }
-.med-stat { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.med-stat b { font-size: 28px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; color: var(--text); font-variant-numeric: tabular-nums; }
-.med-stat span { font-size: 12px; font-weight: 600; color: var(--muted); }
-.med-days { display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; }
-.med-days i { height: 22px; border-radius: 6px; background: var(--surface-3); }
-.med-days i.on { background: var(--sage); }
-.med-days i.now { box-shadow: inset 0 0 0 1.5px var(--sand); }
-.med-days-l { display: flex; justify-content: space-between; margin-top: -8px; font-size: 11px; font-weight: 600; color: var(--faint); }
-.med-how { margin: 0; display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; font-weight: 600; color: var(--faint); }
-.med-how span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line-2); color: var(--sand); font-size: 11px; font-weight: 800; margin-left: 4px; }
+/* вкладка — варіант «Тихий мінімал» */
+.med-a { flex: 1 0 auto; display: flex; flex-direction: column; gap: 20px; }
+.med-center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(16px, 4vh, 36px); padding: 4px 0; }
+.med-circle { width: min(64vw, 248px, 32vh); aspect-ratio: 1; border-radius: 50%; border: 1px solid rgba(217,199,163,.35);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; transition: transform .45s var(--spring), border-color .3s; }
+.med-circle:active { transform: scale(.97); border-color: var(--sand); }
+.med-circle b { font-size: clamp(64px, 11vh, 88px); font-weight: 300; letter-spacing: -.06em; line-height: 1; color: var(--text); font-variant-numeric: tabular-nums; }
+.med-circle span { font-size: 15px; font-weight: 600; color: var(--muted); }
+.med-nums { display: flex; gap: 28px; }
+.med-nums button { min-width: 44px; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  font-size: 17px; font-weight: 600; color: var(--faint); transition: color .25s; }
+.med-nums button i { width: 4px; height: 4px; border-radius: 2px; background: transparent; transition: background .25s; }
+.med-nums button.on { color: var(--text); font-weight: 800; }
+.med-nums button.on i { background: var(--sand); }
+.med-foot { display: flex; justify-content: space-between; align-items: center; padding: 0 4px; }
+.med-week { display: flex; gap: 10px; }
+.med-week span { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--faint); }
+.med-week i { width: 8px; height: 8px; border-radius: 4px; background: var(--surface-3); }
+.med-week .on i { background: var(--sage); }
+.med-week .now { color: var(--sand); }
+.med-week .now i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--sand); }
+.med-week .next i { background: var(--surface); }
+.med-sum { font-size: 13px; font-weight: 600; color: var(--muted); }
+.med-go { width: 100%; }
 
 .med-session { position: fixed; inset: 0; z-index: 60; background: radial-gradient(90% 60% at 50% 45%, #15201A 0%, var(--bg) 100%);
   display: grid; grid-template-rows: auto 1fr auto; justify-items: center; align-items: center;
@@ -2023,4 +2015,4 @@ body.wr-open { overflow: hidden; }
 .med-stop:active { background: rgba(242,235,221,.06); }
 .med-session.done .med-breath { transform: scale(.82); transition: transform 1.4s var(--ease); }
 .med-session.done .med-stop { background: var(--sand); color: var(--bg); padding: 0 32px; height: 52px; }
-@media (prefers-reduced-motion: reduce) { .med-halo { animation: none; } .med-len-ind { transition: none; } }
+

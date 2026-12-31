@@ -80,41 +80,39 @@ export function renderMed(el, ctx) {
   const doneToday = days[today] && days[today].min > 0;
   const total = Object.values(days).reduce((s, d) => s + (d.min || 0), 0);
 
-  // останні 14 днів крапками
-  const dots = [];
-  for (let i = 13; i >= 0; i--) {
-    const d = addDays(today, -i);
-    dots.push(`<i class="${days[d] && days[d].min > 0 ? 'on' : ''}${d === today ? ' now' : ''}"></i>`);
-  }
+  // поточний тиждень (з понеділка): зроблено / сьогодні / пропущено / ще попереду
+  const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+  const [y, m, dd] = today.split('-').map(Number);
+  const monday = addDays(today, -((new Date(y, m - 1, dd).getDay() + 6) % 7));
+  const week = WD.map((w, i) => {
+    const d = addDays(monday, i);
+    const st = days[d] && days[d].min > 0 ? 'on' : d === today ? 'now' : d > today ? 'next' : '';
+    return `<span class="${st}">${w}<i></i></span>`;
+  }).join('');
 
   el.innerHTML = `
     ${headHTML({ eyebrow: doneToday ? 'Сьогодні вже було ✓' : 'Кілька хвилин тиші', title: 'Медитація' })}
-    <div class="med-hero">
-      <button class="med-orb" data-m="start" aria-label="Почати медитацію на ${len} хвилин">
-        <span class="med-halo"></span><span class="med-halo h2"></span>
-        <span class="med-disc"><b>${len}<small>хв</small></b><em>Почати</em></span>
-      </button>
-      <div class="med-len" role="radiogroup" aria-label="Тривалість">
-        <span class="med-len-ind" style="--k:${MED_LENGTHS.indexOf(len)}"></span>
-        ${MED_LENGTHS.map((n) => `<button class="${n === len ? 'on' : ''}" role="radio" aria-checked="${n === len}" data-m="len" data-v="${n}">${n} хв</button>`).join('')}
+    <div class="med-a">
+      <div class="med-center">
+        <button class="med-circle" data-m="start" aria-label="Почати медитацію на ${len} хвилин">
+          <b>${len}</b><span>${len === 3 ? 'хвилини' : 'хвилин'}</span>
+        </button>
+        <div class="med-nums" role="radiogroup" aria-label="Тривалість">
+          ${MED_LENGTHS.map((n) => `<button class="${n === len ? 'on' : ''}" role="radio" aria-checked="${n === len}" aria-label="${n} хвилин" data-m="len" data-v="${n}">${n}<i></i></button>`).join('')}
+        </div>
       </div>
-    </div>
-    <div class="med-card">
-      <div class="med-row">
-        <div class="med-stat"><b>${streak}</b><span>${dayWord(streak)} поспіль</span></div>
-        <div class="med-sep"></div>
-        <div class="med-stat"><b>${Math.round(total)}</b><span>хв загалом</span></div>
+      <div class="med-foot">
+        <div class="med-week" aria-label="Цей тиждень">${week}</div>
+        <span class="med-sum">${streak} ${dayWord(streak)} · ${Math.round(total)} хв</span>
       </div>
-      <div class="med-days" aria-label="Останні 14 днів">${dots.join('')}</div>
-      <div class="med-days-l"><span>2 тижні тому</span><span>сьогодні</span></div>
-    </div>
-    <p class="med-how"><span>4</span>вдих<span>4</span>затримка<span>4</span>видих<span>4</span>пауза</p>`;
+      <button class="btn primary block med-go" data-m="start">Почати</button>
+    </div>`;
 
   el.querySelectorAll('[data-m="len"]').forEach((b) => b.addEventListener('click', () => {
     try { localStorage.setItem('medLen', b.dataset.v); } catch (e) { /* ок */ }
     renderMed(el, ctx);
   }));
-  el.querySelector('[data-m="start"]').addEventListener('click', () => startSession(len, ctx));
+  el.querySelectorAll('[data-m="start"]').forEach((b) => b.addEventListener('click', () => startSession(len, ctx)));
   void esc;
 }
 
