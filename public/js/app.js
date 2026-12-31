@@ -3,6 +3,7 @@ import { initSync, scheduleSync, syncNow, onSyncStatus, getUserId, adoptUserId }
 import { isIOS, isStandalone, getNotifySettings, setDaily, ensureTaskPush } from './notify.js';
 import { openIntro, maybeShowIntro } from './intro.js';
 import { openWrapped } from './wrapped.js';
+import { renderMed } from './meditate.js';
 import * as M from './motion.js';
 import { stagesOf, stageOn, planOn, sleepMinutes, NOTIFS, SLEEP_DEFAULTS, toMin, fromMin, isTime, WAKE_GRACE, STAGES, withShiftWakes, needOf, scoreOn, nightScore, LEVEL_DAYS, SCORE_MIN, ADAPT_MAX, cleanNaps, napMinutes, napLength, napOverlaps, napEffect, NAPS_PER_DAY, driftOn, DRIFT_PAUSE, DRIFT_LOOK, wakeDelta, nightMinutes, SHORT_NIGHT } from './sleepcore.js';
 import { ABSENCES, PLACE_COLORS, PLACE_DEFAULTS, isShift, isWork, isNightShift, shiftMinutes, paidMinutes, breakFor, leaveAt, remindForShift, wakeForShift, fmtHours, hoursShort, summarize } from './workcore.js';
@@ -29,7 +30,7 @@ const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)')
 const S = {
   habits: [],
   marks: new Map(),
-  tab: 'day',      // day | cal | sleep
+  tab: 'day',      // day | cal | sleep | med
   today: todayKey(),
   sync: { state: 'idle', pending: 0, lastSync: null },
   installPrompt: null,
@@ -42,7 +43,8 @@ const S = {
   // режим сну
   sleepCfg: null,
   sleepDays: {},
-  ideas: []
+  ideas: [],
+  medDays: {}     // медитація: дата → { min, n }
 };
 
 async function loadState() {
@@ -57,6 +59,7 @@ async function loadState() {
   S.places = Object.fromEntries(places.filter((p) => !p.deleted).map((p) => [p.id, p]));
   S.sleepCfg = sleep.find((r) => r.id === 's-cfg' && !r.deleted) || null;
   S.sleepDays = Object.fromEntries(sleep.filter((r) => r.kind === 'day' && !r.deleted).map((r) => [r.date, r]));
+  S.medDays = Object.fromEntries(sleep.filter((r) => r.kind === 'med' && !r.deleted).map((r) => [r.date, r]));
   S.ideas = sleep.filter((r) => r.kind === 'idea' && !r.deleted).sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -159,7 +162,7 @@ const I = {
 
 /* ================= Навігація ================= */
 const views = document.getElementById('views');
-const TABS = ['day', 'cal', 'sleep'];
+const TABS = ['day', 'cal', 'sleep', 'med'];
 // старі адреси й сповіщення (?tab=today, ?tab=plan…) ведуть на «День»
 const tabOf = (t) => (TABS.includes(t) ? t : 'day');
 
@@ -168,7 +171,7 @@ function showTab(tab, { animate = true, dir = 0 } = {}) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.getElementById('app').dataset.tab = tab;
   moveIndicator();
-  planBar.classList.toggle('show', tab !== 'sleep');
+  planBar.classList.toggle('show', tab !== 'sleep' && tab !== 'med');
   const old = views.querySelector('.view:not(.leave)');
   const el = document.createElement('section');
   el.className = 'view' + (animate ? (dir ? (dir > 0 ? ' enter-l' : ' enter-r') : ' enter') : '');
@@ -194,6 +197,7 @@ function renderView(el = currentView()) {
   if (el.dataset.view === 'day') renderPlanDay(el);
   if (el.dataset.view === 'cal') renderPlanCal(el);
   if (el.dataset.view === 'sleep') renderSleep(el);
+  if (el.dataset.view === 'med') renderMed(el, { S, esc, headHTML, putSleep, reduceMotion, today: () => S.today, onDone: () => { if (S.tab === 'med') rerender(); } });
   updatePlanBar();
 }
 // Тихе оновлення: без каскадної анімації появи (після відмітки, синхронізації)
@@ -1751,6 +1755,7 @@ async function putSleep(rec) {
   sleepMemo = null;
   if (r.id === 's-cfg') S.sleepCfg = r.deleted ? null : r;
   else if (r.kind === 'day') { if (r.deleted) delete S.sleepDays[r.date]; else S.sleepDays[r.date] = r; }
+  else if (r.kind === 'med') { if (r.deleted) delete S.medDays[r.date]; else S.medDays[r.date] = r; }
   else { S.ideas = S.ideas.filter((x) => x.id !== r.id); if (!r.deleted) S.ideas.unshift(r); S.ideas.sort((a, b) => b.createdAt - a.createdAt); }
   scheduleSync();
   return r;

@@ -101,7 +101,7 @@ export function cleanJournal(j) {
 }
 
 // «Режим сну»: налаштування (s-cfg), дні (s-d-YYYY-MM-DD) і «Нічні ідеї» (s-i-…)
-const SLEEP_RE = /^s-(cfg|d-\d{4}-\d{2}-\d{2}|i-[a-z0-9]{4,40})$/;
+const SLEEP_RE = /^s-(cfg|d-\d{4}-\d{2}-\d{2}|m-\d{4}-\d{2}-\d{2}|i-[a-z0-9]{4,40})$/;
 const SLEEP_NOTIFS = ['wake', 'light', 'coffee', 'dim', 'ideas', 'bed'];
 const tm = (v) => (TIME_RE.test(v || '') ? v : '');
 const intS = (v, lo, hi, d) => (Number.isInteger(v) && v >= lo && v <= hi ? v : d);
@@ -120,6 +120,11 @@ export function cleanSleep(r) {
   if (r.id.startsWith('s-d-')) {
     const date = r.id.slice(4), naps = cleanNaps(r.naps);
     return { ...base, kind: 'day', date, bed: tm(r.bed), wake: tm(r.wake), shift: tm(r.shift), ...(r.nosleep ? { nosleep: true } : {}), ...(naps.length ? { naps } : {}) };
+  }
+  if (r.id.startsWith('s-m-')) {
+    // медитація за день: хвилин загалом і скільки сесій
+    const min = Number.isFinite(r.min) && r.min > 0 ? Math.min(Math.round(r.min * 10) / 10, 600) : 0;
+    return { ...base, kind: 'med', date: r.id.slice(4), min, n: Number.isInteger(r.n) && r.n > 0 && r.n <= 50 ? r.n : (min > 0 ? 1 : 0) };
   }
   return { ...base, kind: 'idea', date: DATE_RE.test(r.date) ? r.date : '1970-01-01', text: str(r.text, 1000), createdAt: num(r.createdAt) };
 }

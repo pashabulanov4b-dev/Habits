@@ -231,6 +231,10 @@ test('режим сну: очищення записів', () => {
   assert.equal(cleanSleep({ id: 's-d-2026-10-13', wake: '10:41', bed: '25:00' }).bed, '');
   assert.equal(cleanSleep({ id: 's-x' }), null);
   assert.equal(cleanSleep({ id: 's-i-abcd12', text: 'ідея', date: '2026-10-13' }).text, 'ідея');
+  const med = cleanSleep({ id: 's-m-2027-01-01', min: 5.04, n: 2, junk: 1 });
+  assert.deepEqual([med.kind, med.date, med.min, med.n, med.junk], ['med', '2027-01-01', 5, 2, undefined]);
+  assert.equal(cleanSleep({ id: 's-m-2027-01-01', min: -3 }).min, 0);
+  assert.equal(cleanSleep({ id: 's-m-bad' }), null);
 });
 
 test('повторювані завдання: правило і копії', () => {
